@@ -1,4 +1,4 @@
-"""Ledger v0.1 —— 冻结依据 docs/plans/2026-12-13-multihorizon-ledger.md。
+"""Ledger v0.2 —— 冻结依据 docs/plans/2026-12-13-multihorizon-ledger.md。
 
 所有约束都是「拒绝写入」型：不合规的状态进不了库，而不是事后报告里提醒。
 时区一律 America/New_York：DAILY_PRE 截止 07:25 ET；EVENT_POST 窗口 [08:30, 08:35] ET（闭区间）。
@@ -21,10 +21,22 @@ CUTOFF_EVENT = time(8, 35)
 CUTOFF_EVENT_RELEASE = time(8, 30)
 FAMILIES = ("DAILY_PRE", "EVENT_POST")
 
-# 计划 §1：只有这两档进入非重叠显著性检验；其余只能是描述统计。
-TESTABLE_HORIZONS = {"H_CLOSE_1": 1, "H_CLOSE_5": 5}
-DESCRIPTIVE_HORIZONS = {"H_CLOSE_21": 21}
-UNTESTABLE_HORIZONS = {"H_CLOSE_63": 63, "H_CLOSE_252": 252, "H_CLOSE_10": 10}
+@dataclass(frozen=True)
+class Horizon:
+    h_days: int
+    tier: str  # PRIMARY=非重叠显著性检验 / DESCRIPTIVE=仅描述统计 / UNTESTABLE=不可检验
+
+
+# 计划 §1 单一 registry：PRIMARY 进显著性检验；H_CLOSE_10/21 仅描述统计
+# （权威裁决：H_CLOSE_10 归 DESCRIPTIVE）；H_CLOSE_63/252 不可检验。
+HORIZONS: dict[str, Horizon] = {
+    "H_CLOSE_1": Horizon(1, "PRIMARY"),
+    "H_CLOSE_5": Horizon(5, "PRIMARY"),
+    "H_CLOSE_10": Horizon(10, "DESCRIPTIVE"),
+    "H_CLOSE_21": Horizon(21, "DESCRIPTIVE"),
+    "H_CLOSE_63": Horizon(63, "UNTESTABLE"),
+    "H_CLOSE_252": Horizon(252, "UNTESTABLE"),
+}
 
 
 class LedgerError(Exception):
@@ -138,11 +150,10 @@ def _deadline(family: str, issued: datetime) -> time:
 
 
 def horizon_h(horizon_id: str) -> int:
-    h = TESTABLE_HORIZONS.get(horizon_id) or DESCRIPTIVE_HORIZONS.get(horizon_id) or \
-        UNTESTABLE_HORIZONS.get(horizon_id)
-    if h is None:
+    hz = HORIZONS.get(horizon_id)
+    if hz is None:
         raise LedgerError(f"unknown horizon {horizon_id}")
-    return h
+    return hz.h_days
 
 
 def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:

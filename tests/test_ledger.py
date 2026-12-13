@@ -14,8 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ledger.ledger import (  # noqa: E402
-    Forecast, LedgerError, connect, chain_head, insert_forecast, record_outcome,
-    record_void, score, settle_and_score,
+    HORIZONS, Forecast, LedgerError, connect, chain_head, horizon_h, insert_forecast,
+    record_outcome, record_void, score, settle_and_score,
 )
 
 ASSET = "SPY"
@@ -76,6 +76,19 @@ def fc(days, idx: int = 10, horizon="H_CLOSE_1", family="DAILY_PRE", model="m1",
         model_hash="mh", protocol_hash="ph", input_hash="ih",
         revision_of=revision_of, revision_reason=reason, is_production=is_production,
     )
+
+
+# ---------------- horizon registry（计划 §1） ----------------
+def test_horizon_registry_tiers_and_unknown_rejected():
+    assert HORIZONS["H_CLOSE_1"].tier == "PRIMARY"
+    assert HORIZONS["H_CLOSE_5"].tier == "PRIMARY"
+    assert HORIZONS["H_CLOSE_10"].tier == "DESCRIPTIVE"  # 权威裁决：H_CLOSE_10 归 DESCRIPTIVE
+    assert HORIZONS["H_CLOSE_21"].tier == "DESCRIPTIVE"
+    assert HORIZONS["H_CLOSE_63"].tier == "UNTESTABLE"
+    assert HORIZONS["H_CLOSE_252"].tier == "UNTESTABLE"
+    assert horizon_h("H_CLOSE_10") == 10
+    with pytest.raises(LedgerError, match="unknown horizon"):
+        horizon_h("H_CLOSE_7")
 
 
 # ---------------- T1 同 target 重复发布 ----------------
