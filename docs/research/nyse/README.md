@@ -102,3 +102,18 @@
 展开成交易日写入 `session_calendar`（`source='OFFICIAL:docs/research/nyse'`）。
 该脚本对表内每年做自检：休闲日不计入，且与库里已有 bar 交叉比对（有 bar 的日期必须是交易日）。
 
+---
+
+# Research 轨：SPY 15y payload 拉取（Task 2，2026-12-13）
+
+`tools/fetch_spy_history.py --save-only` 的一次真实拉取结果（研究轨，raw close，ET 会话日期）：
+
+```
+SPY 15y bars=3772 sha256=6759ecf3b5ca7f9196df1eb2b6d9559bf69d0de8fd1b62c17718e448107abdab span=2011-12-12..2026-12-11 fetched_at=2026-12-13T13:55:19.313852+00:00
+```
+
+payload 快照：`data/SPY_15y_20261213.json`（417,046 B）。
+日历闸（`check_calendar_gate`）当前为 SKIPPED——`src/research/nyse_hist.py` 的
+`HOLIDAY_TABLE` 由 Task 3 交付；落地后对已预填年份做双向等号校验（2026 不完整年只做
+`bars ⊆ sessions`），等号结果将补记于本文件的取证表。
+
