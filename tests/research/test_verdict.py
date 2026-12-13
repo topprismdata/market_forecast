@@ -122,9 +122,6 @@ def test_direction_gate_rejects_bad_calibration(tmp_path):
     # 概率 0.99 但只有一半上涨 → 斜率远小于 0.5
     ups = [1.0] * (n // 2) + [-1.0] * (n - n // 2)
     for arm, b in (("BASE", 0.30), ("LR8", 0.20)):
-        conn.executemany(
-            "INSERT INTO walkforward_pred VALUES ('DIRECTION','dY',?,?,?,? ,NULL,NULL,?,?,?,1)",
-            []) if False else None
         for d, u in zip(DATES, ups):
             conn.execute(
                 "INSERT INTO walkforward_pred VALUES (?,?,?,?,?,?,?,?,?,?,?)",

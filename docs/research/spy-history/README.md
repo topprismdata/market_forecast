@@ -120,9 +120,10 @@ python3 tools/verify_vol_research.py --run-id rXXXX_dir   --track DIRECTION
 窗口胜率、校准斜率与判决，与 `verdict` 行逐项比对；不一致 exit 1。
 本次 run 两个 track 均输出 `OK: verdict reproduced`。
 
-验证通过后落盘**复算工件** `docs/research/volatility-walkforward-run-<run_id>.json`
-（含逐项比对结果与 prereg sha；`--artifact-dir` 可覆盖目录）。
-工件缺失或 `verdict` 行不存在 → exit 1（`MISSING`）。
+复算完成后落盘**复算工件** `docs/research/volatility-walkforward-run-<run_id>.json`
+（含复算值——判决 / CI / 各臂均值 / 分窗差值 / 胜率 / 校准斜率——与 prereg sha；
+`--artifact-dir` 可覆盖目录）。`verdict` 行不存在 → 打印 MISSING、exit 1，不写工件；
+比对不符 → 打印 MISMATCH、exit 1，工件仍落盘供取证。
 
 ## 6. 复现注意
 
