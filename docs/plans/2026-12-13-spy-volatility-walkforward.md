@@ -159,6 +159,8 @@ Run: `pytest tests/research/test_fetch_history.py -v` → FAIL（`No module name
 `import_bars` 先 `SELECT DISTINCT payload_sha256 FROM bars_raw`：空 → 写；相同 → 返回 0；不同 → `RuntimeError("payload changed: use a new research DB")`（15 年历史被新快照重写会破坏可复算，宁可拒绝）。
 `available_at`：按当日 ET 偏移写 `f"{d}T16:05:00{dst_offset}"`，DST 由 `datetime.combine(date, time(16,5), tzinfo=ET).utcoffset()` 取。
 
+**导入后的日历闸（本任务必做，防止 Task 3 的“已知项”被误当成“全集”）**：对每个已预填年份，`工作日 − HOLIDAY_TABLE[year]` 必须与 `bars_raw` 该年会话集**双向等号**；2026 年（数据不完整）只做 `bars ⊆ sessions`。不等即 `SystemExit`，并打印差集。实际等号结果写入 `docs/research/nyse/README.md` 的取证表。
+
 - [ ] **Step 4: 跑测试 + 一次真实拉取（人工核对）**
 
 Run: `pytest tests/research/test_fetch_history.py -v` → 4 passed
@@ -188,12 +190,23 @@ git commit -m "feat(research): SPY 15y payload fetch/normalize (raw close, ET da
 - [ ] **Step 1: 写失败测试**
 
 ```python
-def test_prefilled_years_only():
+# 两份快照都只核实到年份，没核实「整年休市日全集」：
+# 2014–2016 的「工作日 − 表内休市日」必须与 Yahoo 会话数逐日等号后才可信，
+# 等号由 Task 4 的 cross_check_year 完成。本任务只钉住已知的必含项与必不含项。
+def test_prefilled_years_contain_published_holidays():
+    for d in ("2014-01-01", "2014-04-18", "2014-11-27"):
+        assert d in HOLIDAY_TABLE[2014]
+    for d in ("2015-07-03", "2015-12-25"):          # observed 日期写在页面上
+        assert d in HOLIDAY_TABLE[2015]
+    for d in ("2016-12-26", "2016-03-25"):          # 2016 圣诞 observed 12/26；Good Friday
+        assert d in HOLIDAY_TABLE[2016]
+    # 页面给的是「Holiday × 年份」两列，行数固定：新年/MLK/华盛顿/耶稣受难/阵亡/独立/劳工/感恩/圣诞
+    assert len(HOLIDAY_TABLE[2014]) >= 9
     assert HOLIDAY_TABLE[2015] == frozenset({"2015-01-01", "2015-01-19", "2015-02-16",
         "2015-04-03", "2015-05-25", "2015-07-03", "2015-09-07", "2015-11-26", "2015-12-25"})
     assert HOLIDAY_TABLE[2016] == frozenset({"2016-01-01", "2016-01-18", "2016-02-15",
         "2016-03-25", "2016-05-30", "2016-07-04", "2016-09-05", "2016-11-24", "2016-12-26"})
-    for y in (2011, 2012, 2013, 2014, 2017, 2018, 2019, 2020, 2021, 2022, 2023):
+    for y in (2011, 2012, 2013, 2017, 2018, 2019, 2020, 2021, 2022, 2023):
         assert y not in HOLIDAY_TABLE, f"{y} 尚无官方证据，不得预填"
 
 def test_unevidenced_year_returns_none():
@@ -212,13 +225,19 @@ def test_2024_2028_delegates_to_ledger_table():
 
 - [ ] **Step 3: 实现**
 
-`HOLIDAY_TABLE` 2011–2023 的条目**只能**来自 Task 4 的逐年转录。本任务**只预填两年**：
+`HOLIDAY_TABLE` 2011–2023 的条目**只能**来自实际抓取过的 Wayback 正文。本次会话抓取并逐行读过两份：
 
-- 2015、2016：本次会话实际抓取了 `web.archive.org/web/20150616150622/…hours-calendars`，其正文表格正是 2015/2016 两列（2015: 除 1/1、1/19、2/16、4/3、5/25、7/4·obs 7/3、9/7、11/26、12/25；2016: 1/1、1/18、2/15、3/25、5/30、7/4、9/5、11/24、12/25·obs 12/26）。
+| 快照 | 页面声明 | 该快照可核实的年份 |
+|---|---|---|
+| `web.archive.org/web/20141124052340/https://www.nyse.com/markets/hours-calendars` | "for 2014 and 2015" | 2014, 2015 |
+| `web.archive.org/web/20150616150622/https://www.nyse.com/markets/hours-calendars` | "for 2015 and 2016" | 2015, 2016 |
 
-其余 2011–2014、2017–2023 **一律不写入 key**，`sessions_for_year` 返回 `None`、`year_status` 返回 `MISSING_OFFICIAL`，由 Task 4 逐条取证后再补。不得因为“看起来跟别处一致”而预填——那条路正是 2025-01-09 漏掉的根源。
+故本任务**只预填 2014、2015、2016**（2014/2015 两列在两份快照里重叠且逐条一致）。其余 2011–2013、2017–2023 **一律不写入 key**。
 
-（会话记录：2014-08-22 的 Wayback 抓取是空壳页，正文只有页脚；CDX 显示该 URL 在 2014-08 之前没有可用快照，**所以 2011 年当前没有任何官方证据**。）
+两个会毁掉取证的事实，必须记在这里：
+
+- `20140822151224` 抓取是**空壳页**（正文只剩页脚），不能当证据；CDX 显示该 URL 在 2014-08 之前**没有任何 200 快照** → **2011 年当前无官方证据**。
+- 因此 15 年数据里 2011–2013 若最终拿不到官方日历，将按 spec §4.5 计入 `INSUFFICIENT_EVIDENCE` 的缺口，而不是被派生值填平。
 
 - [ ] **Step 4: 跑测试** → 3 passed
 
