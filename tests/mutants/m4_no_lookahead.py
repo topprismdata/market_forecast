@@ -288,8 +288,9 @@ def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: in
     来源优先级：session_calendar（OFFICIAL）> NYSE 假日表推导（DERIVED，src/ledger/calendar.py）。
     表外年份：nyse_sessions 抛 LedgerError("calendar out of range")，不回落已落库序列——
     此时 calendar_coverage 必为 NONE，缺口检测不保证，调用方必须先查覆盖
-    （record_outcome / settle_and_score 均有该前置）。仅当日历在表内但窗口内不足 h 个
-    会话（逼近表尾）时才回落已落库序列，由调用方按覆盖如实判定。
+    （record_outcome / settle_and_score 均有该前置）。窗口逼近表尾（表内可推导会话不足 h）
+    同样抛 LedgerError("calendar window truncated: horizon extends beyond NYSE table end")，
+    绝不回落已落库序列。
     """
     rows = conn.execute(
         "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date > ?"
@@ -303,14 +304,9 @@ def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: in
     start = (date.fromisoformat(after) + timedelta(days=1)).isoformat()
     end = (date.fromisoformat(after) + timedelta(days=4 * h + 30)).isoformat()
     derived = nyse_sessions(asset_id, start, end)
-    if len(derived) >= h:
-        return derived[:h]
-    rows = conn.execute(
-        "SELECT session_date FROM daily_observation WHERE asset_id=? AND session_date > ?"
-        " ORDER BY session_date ASC LIMIT ?",
-        (asset_id, after, h),
-    ).fetchall()
-    return [r[0] for r in rows]
+    if len(derived) < h:
+        raise LedgerError("calendar window truncated: horizon extends beyond NYSE table end")
+    return derived[:h]
 
 
 def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | None = None,

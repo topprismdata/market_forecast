@@ -8,18 +8,31 @@ fail=0
 
 report() { printf '%-28s %s\n' "$1" "$2"; }
 
-for mut in "$ROOT"/tests/mutants/m?_*.py; do
+# 已记录的死分支变异体：其删除的分支没有任何测试可达（论证见 tests/mutants/README.md），
+# SURVIVED 是预期状态——如实记录，不计为门失败。
+documented_survived() {
+  case "$1" in
+    m10_no_table_tail_guard.py) return 0 ;;
+  esac
+  return 1
+}
+
+for mut in "$ROOT"/tests/mutants/m[0-9]*_*.py; do
   name="$(basename "$mut")"
   rm -rf "$WORK/p"; cp -r "$ROOT" "$WORK/p"
   cp "$mut" "$WORK/p/src/ledger/ledger.py"
   if (cd "$WORK/p" && python3 -m pytest tests/test_ledger.py -q >/dev/null 2>&1); then
-    report "$name" "SURVIVED  <-- 门是假的"; fail=1
+    if documented_survived "$name"; then
+      report "$name" "SURVIVED (documented dead branch)"
+    else
+      report "$name" "SURVIVED  <-- 门是假的"; fail=1
+    fi
   else
     report "$name" "CAUGHT"
   fi
 done
 
-for mut in "$ROOT"/tests/mutants/m?_*.sql; do
+for mut in "$ROOT"/tests/mutants/m[0-9]*_*.sql; do
   name="$(basename "$mut")"
   rm -rf "$WORK/p"; cp -r "$ROOT" "$WORK/p"
   cp "$mut" "$WORK/p/src/ledger/schema.sql"

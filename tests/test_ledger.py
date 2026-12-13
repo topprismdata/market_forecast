@@ -392,6 +392,19 @@ def test_expected_sessions_out_of_range_raises(conn):
         expected_sessions(conn, ASSET, "2029-01-05", 5)
 
 
+def test_expected_sessions_beyond_table_end_raises(conn):
+    """逼近表尾：OFFICIAL 路径仍可用；删掉官方日历后 DERIVED 必须抛错，绝不回落已落库序列。"""
+    days = business_days(5, "2028-12-25")  # 2028-12-25 为周一 → 12-25..12-29（仅跳周末）
+    add_calendar(conn, days)
+    assert expected_sessions(conn, ASSET, "2028-12-26", 2) == ["2028-12-27", "2028-12-28"]
+    conn.execute("DELETE FROM session_calendar")
+    conn.commit()
+    # 窗口 2028-12-28..2029-02-12 溢出表尾 → nyse_sessions 抛 calendar out of range；
+    # 若未来窗口长度改动使表内推导不足 h，则抛 calendar window truncated——两条路径都不许回落。
+    with pytest.raises(LedgerError, match="calendar out of range|calendar window truncated"):
+        expected_sessions(conn, ASSET, "2028-12-27", 4)
+
+
 def test_t7_calendar_none_record_outcome_rejected(conn):
     """cov NONE：record_outcome 必须抛错（缺口检测不保证），settle_and_score 判 pending。"""
     for d in ("2029-01-04", "2029-01-05", "2029-01-08"):
