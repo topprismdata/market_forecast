@@ -1,0 +1,198 @@
+"""Walk-forward 运行器（spec §4.4）+ 判决（§4.5 / §4.5b）。
+
+防前视铁律：估计器只看 `bars_raw` 中 target_date 之前（严格小于）的行。
+收益从 close 逐日算出后按「可用下标」切片，绝不对全序列生成特征后回取。
+"""
+from __future__ import annotations
+
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from research import scales  # noqa: E402
+from research.db import open_research  # noqa: E402
+from research.direction import features, fit_logit, history_up_rate, predict  # noqa: E402
+from research.verdict import block_bootstrap_ci  # noqa: E402
+
+
+def load_closes(conn):
+    rows = conn.execute(
+        "SELECT session_date, c FROM bars_raw WHERE asset_id='SPY' ORDER BY session_date"
+    ).fetchall()
+    dates = [r[0] for r in rows]
+    closes = np.array([r[1] for r in rows], dtype=float)
+    return dates, closes
+
+
+def run(conn, prereg: dict, run_id: str) -> dict:
+    dates, closes = load_closes(conn)
+    idx = {d: i for i, d in enumerate(dates)}
+    y = np.zeros(len(closes))
+    y[1:] = closes[1:] / closes[:-1] - 1.0
+    arms = prereg["arms_scale"]
+    for w in prereg["windows"]:
+        ts, te = idx[w["train_start"]], idx[w["train_end"]]
+        ss, se = idx[w["test_start"]], idx[w["test_end"]]
+        assert te + 1 == ss, (w, te, ss)
+        train_y = y[ts:te + 1]
+        fits = {}
+        for arm in ("M2", "M3"):
+            gjr = arm == "M3"
+            sig, fit = scales.sigma_m2_or_m3(train_y, None, gjr)
+            fits[arm] = (sig, fit)
+            conn.execute(
+                "INSERT INTO walkforward_fit VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("SCALE", run_id, arm, w["window_id"], w["train_start"], w["train_end"],
+                 w["test_start"], w["test_end"], json.dumps(fit.params),
+                 1 if fit.converged else 0, fit.n_iter, fit.ll, fit.message))
+        for i in range(ss, se + 1):
+            target = y[i]
+            for arm in arms:
+                if arm == "M0":
+                    s = scales.sigma_m0(y, i)
+                elif arm == "M1":
+                    s = scales.sigma_m1(y, i)
+                else:
+                    sig, fit = fits[arm]
+                    if not fit.converged:
+                        s = scales.sigma_m0(y, i)
+                    else:
+                        gjr = arm == "M3"
+                        s = scales.garch_next_sigma_pct(
+                            100.0 * y[:i], fit.params, gjr=gjr) / 100.0
+                q = math.log(s * s) + target * target / (s * s)
+                conn.execute(
+                    "INSERT INTO walkforward_pred VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    ("SCALE", run_id, arm, dates[i - 1], dates[i], s, q, None, None,
+                     target, 1))
+    conn.commit()
+    return {"run_id": run_id, "track": "SCALE", **summarize(conn, run_id, prereg)}
+
+
+def _diffs(conn, track, run_id, arm, base):
+    rows = conn.execute(
+        "SELECT p.target_date, p.qlike - q.qlike, p.brier - q.brier FROM walkforward_pred p "
+        "JOIN walkforward_pred q ON p.track=q.track AND p.run_id=q.run_id "
+        "AND p.target_date=q.target_date AND q.arm=? "
+        "WHERE p.track=? AND p.run_id=? AND p.arm=? ORDER BY p.target_date",
+        (base, track, run_id, arm)).fetchall()
+    col = 1 if track == "SCALE" else 2
+    return [(r[0], r[col]) for r in rows if r[col] is not None]
+
+
+def _mean_loss(conn, track, run_id, arm):
+    col = "qlike" if track == "SCALE" else "brier"
+    v = conn.execute(
+        f"SELECT AVG({col}) FROM walkforward_pred WHERE track=? AND run_id=? AND arm=?",
+        (track, run_id, arm)).fetchone()[0]
+    return v
+
+
+def summarize(conn, run_id: str, prereg: dict, track: str = "SCALE") -> dict:
+    arms = prereg["arms_scale"] if track == "SCALE" else prereg["arms_direction"]
+    base = "M0" if track == "SCALE" else "BASE"
+    means = {a: _mean_loss(conn, track, run_id, a) for a in arms}
+    per_window = {}
+    for w in prereg["windows"]:
+        row = {}
+        for a in arms:
+            if a == base:
+                continue
+            col = "qlike" if track == "SCALE" else "brier"
+            v = conn.execute(
+                f"SELECT AVG(p.{col}-q.{col}) FROM walkforward_pred p JOIN walkforward_pred q "
+                "ON p.track=q.track AND p.run_id=q.run_id AND p.target_date=q.target_date "
+                "AND q.arm=? WHERE p.track=? AND p.run_id=? AND p.arm=? "
+                "AND p.target_date BETWEEN ? AND ?",
+                (base, track, run_id, a, w["test_start"], w["test_end"])).fetchone()[0]
+            if v is not None:
+                row[a] = v
+        per_window[w["window_id"]] = row
+    return {"means": means, "per_window": per_window, "n": {
+        a: conn.execute("SELECT COUNT(*) FROM walkforward_pred WHERE track=? AND run_id=? "
+                        "AND arm=?", (track, run_id, a)).fetchone()[0] for a in arms}}
+
+
+def run_direction(conn, prereg: dict, run_id: str) -> dict:
+    dates, closes = load_closes(conn)
+    idx = {d: i for i, d in enumerate(dates)}
+    y = np.zeros(len(closes))
+    y[1:] = closes[1:] / closes[:-1] - 1.0
+    for w in prereg["windows"]:
+        ts, te = idx[w["train_start"]], idx[w["train_end"]]
+        ss, se = idx[w["test_start"]], idx[w["test_end"]]
+        Xtr = np.array([features(closes, i) for i in range(ts + 1, te + 1)])
+        ytr = (y[ts + 1:te + 1] > 0).astype(float)
+        mu, sd = Xtr.mean(axis=0), Xtr.std(axis=0)
+        sd[sd == 0] = 1.0
+        fit = fit_logit((Xtr - mu) / sd, ytr)
+        conn.execute(
+            "INSERT INTO walkforward_fit VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("DIRECTION", run_id, "LR8", w["window_id"], w["train_start"],
+             w["train_end"], w["test_start"], w["test_end"], json.dumps(
+                 {"w": fit["w"].tolist(), "b": fit["b"], "mu": mu.tolist(),
+                  "sd": sd.tolist()}), 1 if fit["converged"] else 0,
+             fit["n_iter"], None, ""))
+        for i in range(ss, se + 1):
+            base_p = history_up_rate(closes, i)
+            if base_p is None:
+                continue
+            base_p = min(max(base_p, 1e-6), 1 - 1e-6)
+            x = ((features(closes, i) - mu) / sd)[None, :]
+            lr_p = float(predict(fit, x)[0]) if fit["converged"] else base_p
+            lr_p = min(max(lr_p, 1e-6), 1 - 1e-6)
+            tgt = y[i]
+            up = 1.0 if tgt > 0 else 0.0
+            for arm, p in (("BASE", base_p), ("LR8", lr_p)):
+                conn.execute(
+                    "INSERT INTO walkforward_pred VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    ("DIRECTION", run_id, arm, dates[i - 1], dates[i], None, None,
+                     p, (p - up) ** 2, tgt, 1))
+    conn.commit()
+    return {"run_id": run_id, "track": "DIRECTION",
+            **summarize(conn, run_id, prereg, track="DIRECTION")}
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--db", default=str(ROOT / "data" / "research.db"))
+    ap.add_argument("--prereg", default=str(
+        ROOT / "docs" / "research" / "volatility-walkforward-prereg-2026-12-13.json"))
+    ap.add_argument("--run-id", default=None)
+    ap.add_argument("--track", default="BOTH", choices=["SCALE", "DIRECTION", "BOTH"])
+    ap.add_argument("--no-verdict", action="store_true")
+    args = ap.parse_args(argv)
+    from research.verdict import decide
+    prereg = json.loads(Path(args.prereg).read_text(encoding="utf-8"))
+    conn = open_research(args.db, create=False)
+    out = {}
+    if args.track in ("SCALE", "BOTH"):
+        rid = args.run_id if args.track == "SCALE" else f"{args.run_id}_scale"
+        res = run(conn, prereg, rid)
+        print(f"[SCALE] {rid} means={res['means']}")
+        out["SCALE"] = decide(conn, rid, prereg, "SCALE") if not args.no_verdict else None
+        out["SCALE_run"] = rid
+    if args.track in ("DIRECTION", "BOTH"):
+        rid = args.run_id if args.track == "DIRECTION" else f"{args.run_id}_dir"
+        res = run_direction(conn, prereg, rid)
+        print(f"[DIRECTION] {rid} means={res['means']}")
+        out["DIRECTION"] = decide(conn, rid, prereg, "DIRECTION") if not args.no_verdict else None
+        out["DIRECTION_run"] = rid
+    for k in ("SCALE", "DIRECTION"):
+        if out.get(k):
+            r = out[k]
+            print(f"VERDICT {k}: {r['verdict']} top={r['top_arm']} "
+                  f"diff={r['primary_diff']:.6f} ci=[{r['ci_lo']:.6f},{r['ci_hi']:.6f}] "
+                  f"run={out[k+'_run']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
