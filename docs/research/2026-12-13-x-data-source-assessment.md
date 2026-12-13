@@ -62,26 +62,28 @@ $$\mathbb{E}[B(q)] = 2q(1-q)$$
 
 **v0 的裁决**：允许 1、2，**禁止 3**。理由：v0 尚无任何方向预测能力（GPT 评审结论），先证明基础模型能胜过常数 0.5 再谈特征。
 
-## 4. 抓取框架现状（GitHub 实测，2026-12-13）
+## 4. 抓取框架现状（GitHub 实测，canonical `full_name` 核对）
 
-| 框架 | Stars | 最近推送 | License | 机制 | 风险 |
+| 框架 | Stars | 最近推送 | License（API 核对） | 机制 | 与账本契约的冲突 |
 |---|---:|---|---|---|---|
-| [vladkens/twscrape](https://github.com/vladkens/twscrape) | 3,060 | 2026-12-10 | MIT | 账号池 + GraphQL/Search，SQLite 存会话，限流自动轮换 | 要 X 账号 cookie（`auth_token` + `ct0`）；违反 X ToS；账号易封 |
+| [vladkens/twscrape](https://github.com/vladkens/twscrape) | 3,060 | 2026-12-10 | MIT | 个人 cookie 账号池 + 轮换 + 代理 + curl-cffi TLS 指纹绕过 | **ToS 违反**；**数据不可复现**：同一 query 在不同账号/时刻返回不同集合，无版本化快照 —— 直接冲突于账本的 point-in-time 冻结 |
 | [d60/twikit](https://github.com/d60/twikit) | 4,807 | 2026-03-10 | MIT | 逆向内部 API，无 key | 同上 |
-| [JustAnotherArchivist/snscrape](https://github.com/JustAnotherArchivist/snscrape) | 5,475 | **2023-11-15（已停更）** | — | 免登录抓取 | **2023 后 X 封锁端点，实际不可用** |
-| [xdevplatform/samples](https://github.com/xdevplatform/samples) | 3,212 | 2026-12-11 | — | 官方 API v2 | **付费**（Basic $200/月，10k tweets 上限）；最合规 |
+| [JustAnotherArchivist/snscrape](https://github.com/JustAnotherArchivist/snscrape) | 5,475 | **2023-11-15 停更** | — | 免登录 | **端点已封，不可用** |
+| [xdevplatform/samples](https://github.com/xdevplatform/samples) | 3,212 | 2026-12-11 | **Apache-2.0** | 官方 X API v2 | **合规**；付费 + 配额（Basic $200/月，10k tweets/月） |
+| `openbq-org/OpenBB`（原 `OpenBB-finance/OpenBB` 已改名） | 76,312 | 2026-11-29 | **`NOASSERTION` / "Other"** | 金融数据聚合（非 X 抓取） | **License 未定论**，采用前必须读 LICENSE 原文；且它不带 X 数据 |
 
-**你机器上的实测状态**：Chrome relay 打开 `x.com/home` → 停在登录页（`hasLogin=false`，正文为 "Happening now / 登录"）。你那台浏览器**未登录 X**。这是前置硬阻塞，不是代码问题。
+**这才是决策轴**：不是"哪个 star 多"，而是 **合规性 × 数据可复现性**。
 
-三条路的取舍：
+- 爬虫路线的致命问题不在封号，在于**数据不可版本化**。账本要求每条预测绑定 `input_hash`，事后能重算。twscrape 抓到的搜索结果是"该时刻、该账号、该配额下"的一个子集，无法复现 → `input_hash` 指向的是一个无法重建的快照，T1–T7 的整个不可变链在这里被旁路。
+- 官方 API v2 返回稳定、可分页、有时间戳，**能冻结成可复现快照**——这是唯一与账本契约兼容的路径。
 
-| 路线 | 合规性 | 成本 | 持续可用性 |
-|---|---|---|---|
-| 官方 API v2 | **合规** | $200/月起 | 稳定，但 10k/月对 13 个标的 × 日频可能不够 |
-| twscrape + 你自己的号 | 违反 ToS | 免费 | 差（封号/限流） |
-| relay 抓已登录浏览器 | 违反 ToS | 免费 | 依赖你保持登录，反爬会杀 |
+**你机器上的前置状态**：relay 打开 `x.com/home` 停在登录页（`hasLogin=false`）。要走 relay 路线必须先登录；要走 API 路线需要你先申请 developer 账号。
 
-**我的建议**：先用 §1 的零成本抽样证明价值密度（这一步不需要任何框架）。**只有当 §1 通过、且 §2 的 δ≥0.60 有至少一个可标定的信息源时**，再选官方 API v2 做管道（唯一可持续的路径）；twscrape 只作**只读**补充，且必须写进合规风险清单，由你签字。
+| 路线 | 合规 | 可复现 | 成本 | 裁决 |
+|---|---|---|---|---|
+| 官方 API v2 | ✅ | ✅（可分页冻结） | $200/月起 | **唯一候选** |
+| twscrape / twikit | ❌ | ❌ | 免费 | 仅可用于**上游抽样**（§1），禁止进账本 |
+| relay 抓已登录浏览器 | ❌ | ❌ | 免费 | 仅抽样 |
 
 ## 5. 与现有体系的关系
 
@@ -95,7 +97,13 @@ X 帖子 ──(叙事层)──> 假设生成 ──> 候选实验 ──> 影�
 - 所有 X 数据进 `daily_observation` 旁边的新表 `social_claim(asset_id, claimed_at, direction, source_id, chain_depth)`，**不修改 forecast_ledger**。
 - 前视保护与 `daily_observation` 同标准：`claimed_at` 必须早于 `issued_at`，否则整条忽略。
 
-## 6. 下一步（待你裁决）
+## 6. 为什么不是"抓得越多越好"：X 情绪能否胜过 0.5 基线
+
+要在正式评分里加分，X 信号必须变成**与收益符号对齐的条件概率偏差**。§2 的表已经给出边界：偏差落在 0.5±0.1 且方向可预测才有 +0.01~+0.04 的 skill；偏差大但方向不可预测则是负分（0.70 → −0.68）。
+
+因此"X 情绪是否加 skill"是一个**可用 30 条以上标定样本直接回答**的经验问题，不是框架问题。先做 §1 抽样，再谈管道。
+
+## 7. 下一步（待你裁决）
 
 1. **先做 §1 的 20 篇抽样**（我可以做，需你至少在一个浏览器里登录 X，或你直接给 20 条链接）。
 2. **再决定是否建管道**：§1 通过 + §5 的 `social_claim` 表设计冻结后。
