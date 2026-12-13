@@ -1,0 +1,150 @@
+{
+  "prereg_version": 1,
+  "freeze_date": "2026-12-13",
+  "asset": "SPY",
+  "price_basis": "RAW_CLOSE_DIVIDENDS_INCLUDED",
+  "source": "Yahoo Finance chart API range=15y interval=1d, indicators.quote.close",
+  "warmup": 253,
+  "train": 1000,
+  "test": 250,
+  "stride": 250,
+  "n_windows": 10,
+  "windows": [
+    {
+      "window_id": "w00",
+      "train_start": "2012-12-13",
+      "train_end": "2016-12-01",
+      "test_start": "2016-12-02",
+      "test_end": "2017-11-29"
+    },
+    {
+      "window_id": "w01",
+      "train_start": "2013-12-11",
+      "train_end": "2017-11-29",
+      "test_start": "2017-11-30",
+      "test_end": "2018-11-27"
+    },
+    {
+      "window_id": "w02",
+      "train_start": "2014-12-09",
+      "train_end": "2018-11-27",
+      "test_start": "2018-11-28",
+      "test_end": "2019-11-25"
+    },
+    {
+      "window_id": "w03",
+      "train_start": "2015-12-07",
+      "train_end": "2019-11-25",
+      "test_start": "2019-11-26",
+      "test_end": "2020-11-20"
+    },
+    {
+      "window_id": "w04",
+      "train_start": "2016-12-02",
+      "train_end": "2020-11-20",
+      "test_start": "2020-11-23",
+      "test_end": "2021-11-18"
+    },
+    {
+      "window_id": "w05",
+      "train_start": "2017-11-30",
+      "train_end": "2021-11-18",
+      "test_start": "2021-11-19",
+      "test_end": "2022-11-16"
+    },
+    {
+      "window_id": "w06",
+      "train_start": "2018-11-28",
+      "train_end": "2022-11-16",
+      "test_start": "2022-11-17",
+      "test_end": "2023-11-15"
+    },
+    {
+      "window_id": "w07",
+      "train_start": "2019-11-26",
+      "train_end": "2023-11-15",
+      "test_start": "2023-11-16",
+      "test_end": "2024-11-13"
+    },
+    {
+      "window_id": "w08",
+      "train_start": "2020-11-23",
+      "train_end": "2024-11-13",
+      "test_start": "2024-11-14",
+      "test_end": "2025-11-13"
+    },
+    {
+      "window_id": "w09",
+      "train_start": "2021-11-19",
+      "train_end": "2025-11-13",
+      "test_start": "2025-11-14",
+      "test_end": "2026-11-12"
+    }
+  ],
+  "arms_scale": [
+    "M0",
+    "M1",
+    "M2",
+    "M3"
+  ],
+  "arms_direction": [
+    "BASE",
+    "LR8"
+  ],
+  "scale_model": {
+    "M0_window": 60,
+    "M1_lambda": 0.94,
+    "M1_warmup": 250,
+    "garch_pct_returns": true,
+    "garch_fallback": "M0"
+  },
+  "direction_model": {
+    "n_features": 8,
+    "l2_lambda": 1.0,
+    "intercept_penalty": 0.0,
+    "base_window": 250,
+    "base_min_obs": 20
+  },
+  "bootstrap": {
+    "block_mean": 20,
+    "n": 10000,
+    "seed": 20261213
+  },
+  "gate": {
+    "mean_lt_zero": true,
+    "ci95_upper_lt_zero": true,
+    "window_win_rate": 0.6,
+    "direction_calibration_slope": [
+      0.5,
+      1.5
+    ]
+  },
+  "failure_rule": {
+    "insufficient_evidence_missing_year_frac": 0.2
+  },
+  "calendar_years": {
+    "2011": "OFFICIAL",
+    "2012": "OFFICIAL",
+    "2013": "OFFICIAL",
+    "2014": "OFFICIAL",
+    "2015": "OFFICIAL",
+    "2016": "OFFICIAL",
+    "2017": "OFFICIAL",
+    "2018": "OFFICIAL",
+    "2019": "OFFICIAL",
+    "2020": "OFFICIAL",
+    "2021": "OFFICIAL",
+    "2022": "OFFICIAL",
+    "2023": "OFFICIAL",
+    "2024": "OFFICIAL",
+    "2025": "OFFICIAL",
+    "2026": "OFFICIAL"
+  },
+  "revision_log": [
+    {
+      "date": "2026-12-13",
+      "note": "initial freeze"
+    }
+  ],
+  "prereg_sha256": "53a10208a872d180e7b58d76d25c14ca0e29fba49ff9f229d77f2863e9845cc1"
+}
