@@ -39,10 +39,10 @@ def small(tmp_path):
 
 def test_future_prices_do_not_change_past_predictions(tmp_path, small):
     conn, prereg = small
-    a = run(conn, prereg, "runA")
+    a = run(conn, prereg, "runA", skip_positive_control=True)
     _shuffle_prices_after(conn, "2026-01-01")
     conn2 = _reopen(tmp_path)
-    b = run(conn2, prereg, "runB")
+    b = run(conn2, prereg, "runB", skip_positive_control=True)
 
     def rows(r):
         return conn2.execute(
@@ -63,7 +63,7 @@ def test_nonconverged_fit_falls_back_to_m0(tmp_path, small, monkeypatch):
     conn, prereg = small
     monkeypatch.setattr(scales, "fit_garch",
                         lambda *a, **k: scales.FitResult({}, False, 0, float("nan"), "forced"))
-    run(conn, prereg, "runC")
+    run(conn, prereg, "runC", skip_positive_control=True)
     fits = conn.execute("SELECT converged FROM walkforward_fit WHERE run_id='runC'"
                         " AND track='SCALE' AND arm IN ('M2','M3')").fetchall()
     assert fits and all(c == 0 for (c,) in fits)
@@ -78,10 +78,10 @@ def test_nonconverged_fit_falls_back_to_m0(tmp_path, small, monkeypatch):
 def test_lookahead_shuffle_changes_window_predictions(tmp_path, small):
     """反向对照：改动发生在测试窗内时，预测必须改变（证明测试不是恒真）。"""
     conn, prereg = small
-    run(conn, prereg, "pA")
+    run(conn, prereg, "pA", skip_positive_control=True)
     _shuffle_prices_after(conn, prereg["windows"][1]["test_start"])
     conn2 = _reopen(tmp_path)
-    run(conn2, prereg, "pB")
+    run(conn2, prereg, "pB", skip_positive_control=True)
     w1 = prereg["windows"][1]
     a = conn2.execute(
         "SELECT SUM(sigma) FROM walkforward_pred WHERE run_id='pA' AND arm='M1'"
@@ -92,9 +92,24 @@ def test_lookahead_shuffle_changes_window_predictions(tmp_path, small):
     assert a != b
 
 
+def test_runner_refuses_without_positive_control(tmp_path, small, monkeypatch):
+    conn, prereg = small
+    monkeypatch.setattr(scales, "fit_garch",
+                        lambda *a, **k: scales.FitResult({"w": 1.0, "a": 0.0, "b": 0.0},
+                                                        True, 1, 0.0, ""))
+    with pytest.raises(SystemExit, match="positive control failed"):
+        run(conn, prereg, "runPC")
+    assert conn.execute("SELECT COUNT(*) FROM walkforward_pred").fetchone()[0] == 0
+
+
+def test_positive_control_passes_on_scales():
+    from run_walkforward import positive_control
+    positive_control()
+
+
 def test_written_rows_are_complete(tmp_path, small):
     conn, prereg = small
-    res = run(conn, prereg, "r1")
+    res = run(conn, prereg, "r1", skip_positive_control=True)
     n = conn.execute("SELECT COUNT(*) FROM walkforward_pred WHERE run_id='r1'").fetchone()[0]
     assert n == res["n"]["M0"] * 4
     assert set(res["means"]) == {"M0", "M1", "M2", "M3"}

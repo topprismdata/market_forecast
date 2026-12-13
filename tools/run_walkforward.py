@@ -21,6 +21,38 @@ from research.direction import features, fit_logit, history_up_rate, predict  # 
 from research.verdict import block_bootstrap_ci  # noqa: E402
 
 
+def _sim_garch(w=0.02, a=0.08, b=0.90, g=0.0, n=5000, seed=7):
+    rng = np.random.default_rng(seed)
+    r = np.zeros(n)
+    s2 = w / (1 - a - b - 0.5 * g)
+    for t in range(1, n):
+        z = rng.standard_normal()
+        s2 = w + a * r[t - 1] ** 2 + g * r[t - 1] ** 2 * (r[t - 1] < 0) + b * s2
+        r[t] = math.sqrt(s2) * z
+    return r
+
+
+def positive_control() -> None:
+    """spec §4.3 门：正控不过，M2/M3 不许进入评估（SystemExit，不写任何预测）。"""
+    r = _sim_garch()
+    fit = scales.fit_garch(r)
+    truth = {"w": 0.02, "a": 0.08, "b": 0.90}
+    if not fit.converged:
+        raise SystemExit("positive control failed: GARCH(1,1) did not converge")
+    for k, v in truth.items():
+        err = abs(fit.params[k] - v) / v
+        if err >= 0.20:
+            raise SystemExit(f"positive control failed: {k} rel err {err:.3f} >= 0.20")
+    ll_fit = scales.garch_loglik(r, fit.params)
+    ll_true = scales.garch_loglik(r, truth)
+    if ll_fit < ll_true - 1e-3:
+        raise SystemExit(f"positive control failed: LL {ll_fit:.4f} < LL(true) {ll_true:.4f} - 1e-3")
+    r2 = _sim_garch(a=0.02, g=0.10, b=0.88)
+    f2 = scales.fit_garch(r2, gjr=True)
+    if not f2.converged or abs(f2.params["g"] - 0.10) / 0.10 >= 0.30:
+        raise SystemExit("positive control failed: GJR gamma not recovered within 30%")
+
+
 def load_closes(conn):
     rows = conn.execute(
         "SELECT session_date, c FROM bars_raw WHERE asset_id='SPY' ORDER BY session_date"
@@ -30,7 +62,9 @@ def load_closes(conn):
     return dates, closes
 
 
-def run(conn, prereg: dict, run_id: str) -> dict:
+def run(conn, prereg: dict, run_id: str, *, skip_positive_control: bool = False) -> dict:
+    if not skip_positive_control:
+        positive_control()
     dates, closes = load_closes(conn)
     idx = {d: i for i, d in enumerate(dates)}
     y = np.zeros(len(closes))
@@ -170,7 +204,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-verdict", action="store_true")
     args = ap.parse_args(argv)
     from research.verdict import decide
-    prereg = json.loads(Path(args.prereg).read_text(encoding="utf-8"))
+    prereg_path = Path(args.prereg)
+    if not prereg_path.is_file():
+        raise SystemExit(f"frozen prereg missing: {prereg_path} (run tools/write_prereg.py first)")
+    prereg = json.loads(prereg_path.read_text(encoding="utf-8"))
+    if "prereg_sha256" not in prereg or "windows" not in prereg:
+        raise SystemExit(f"prereg not frozen (missing sha256/windows): {prereg_path}")
     conn = open_research(args.db, create=False)
     out = {}
     if args.track in ("SCALE", "BOTH"):
