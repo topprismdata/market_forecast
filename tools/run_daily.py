@@ -9,13 +9,16 @@
 α=0 是预注册候选之一，含义明确：无方向信号，p_up=0.5，区间只表达波动。
 这不是缺陷，是 v0 的诚实基线——它必须被记录，才能证明后续模型是否真的更好。
 
-用法：python3 tools/run_daily.py <db> [asset] [issue_date]
+语义：issue_day 必须是**已到达的发布日**（其 07:20 ET 已过去，且输入只用 issue_day 前一交易日收盘）。
+对未来的发布日算出的预测是 DEMO，不得写入 forecast_ledger。
+
+用法：python3 tools/run_daily.py <db> [asset] [issue_date] [--demo]
 """
 from __future__ import annotations
 
 import statistics
 import sys
-from datetime import date, datetime, time
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -85,8 +88,22 @@ def main(argv):
     last = conn.execute(
         "SELECT MAX(session_date) FROM daily_observation WHERE asset_id=?", (asset,)
     ).fetchone()[0]
-    issue_day = argv[3] if len(argv) > 3 else last
-    for f in build(conn, asset, issue_day):
+    demo = "--demo" in argv
+    issue_day = next((a for a in argv[3:] if not a.startswith("--")), last)
+    issued_dt = datetime.fromisoformat(f"{issue_day}T07:20:00-05:00")
+    if issued_dt > datetime.now(ET) and not demo:
+        raise SystemExit(
+            f"issue_day {issue_day} 07:20 ET 尚未到达；对未来发布日的预测是 DEMO，"
+            f"加 --demo 只打印不写账本"
+        )
+    built = build(conn, asset, issue_day)
+    if demo:
+        print(f"[DEMO — 不写账本] issue_day={issue_day} 输入截止=前一交易日收盘")
+        for f in built:
+            print(f"{f.horizon_id:10s} target={f.target_date:10s} p_up={f.p_up:.4f} "
+                  f"q10..q90={f.quantiles[0]:+.4f}..{f.quantiles[-1]:+.4f}")
+        return
+    for f in built:
         try:
             fid = insert_forecast(conn, f)
             print(f"{f.horizon_id:10s} target={f.target_date:10s} p_up={f.p_up:.4f} "
