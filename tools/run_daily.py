@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import statistics
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -37,16 +37,20 @@ PROTOCOL_HASH = "v0-alpha0-sigma60-clip1pct"
 ND = NormalDist()
 
 
-def last_bars(conn, asset, n):
+def last_bars(conn, asset, n, before: str):
+    """issue_day 之前最后 n+1 根收盘（严格 session_date < issue_day，绝不碰当日）。"""
     rows = conn.execute(
-        "SELECT session_date, c FROM daily_observation WHERE asset_id=? ORDER BY session_date DESC LIMIT ?",
-        (asset, n + 1),
+        "SELECT session_date, c FROM daily_observation WHERE asset_id=? AND session_date < ?"
+        " ORDER BY session_date DESC LIMIT ?",
+        (asset, before, n + 1),
     ).fetchall()
     return rows[::-1]
 
 
 def build(conn, asset: str, issue_day: str) -> list[Forecast]:
-    rows = last_bars(conn, asset, SIGMA_WINDOW)
+    rows = last_bars(conn, asset, SIGMA_WINDOW, issue_day)
+    if len(rows) < SIGMA_WINDOW + 1:
+        raise SystemExit(f"{asset}: issue_day={issue_day} 之前只有 {len(rows)} 根 bar，需要 {SIGMA_WINDOW + 1}")
     closes = [r[1] for r in rows]
     rets = [closes[i] / closes[i - 1] - 1 for i in range(1, len(closes))]
     sigma = statistics.stdev(rets[-SIGMA_WINDOW:])
@@ -55,7 +59,8 @@ def build(conn, asset: str, issue_day: str) -> list[Forecast]:
     p_up = ND.cdf(ALPHA * r_prev / sigma)
     qs = tuple(round(mu + sigma * ND.inv_cdf(t), 6) for t in QUANTILES)
 
-    issued = f"{issue_day}T07:20:00-05:00"  # 必须在 07:25 截点之前
+    # 夏令时由 ZoneInfo 换算：硬写 -05:00 会让 3–11 月的 07:20 ET 变成 08:20 ET 写进不可改的链
+    issued = datetime.fromisoformat(f"{issue_day}T07:20:00").replace(tzinfo=ET).isoformat()
     input_hash = f"sigma60={sigma:.8f};r_prev={r_prev:.8f};last_session={rows[-1][0]}"
     # 到期日：issue_day 之后第 h 个**真实交易日**。v0 用 NYSE 假日表（2026–2028）推导，
     # 不用"已落库序列第 h 条"——那样缺一天就会被当作靶目，把缺口藏进 target_date。
@@ -81,24 +86,43 @@ def build(conn, asset: str, issue_day: str) -> list[Forecast]:
     return out
 
 
+def next_issue_day(last_bar: str) -> str:
+    """数据停在 last_bar 时的最早合法发布日：其后的第一个交易日。
+
+    写账本必须给显式 issue_day 并过 07:20 门禁；不给日期只做演示，不写库。
+    """
+    from ledger.calendar import nyse_sessions
+    span_end = (date.fromisoformat(last_bar) + timedelta(days=12)).isoformat()
+    days = nyse_sessions("", last_bar, span_end)
+    if len(days) < 2:
+        raise SystemExit(f"{last_bar} 之后 12 天内无交易日；请先更新行情")
+    return days[1]
+
+
 def main(argv):
-    db = argv[1] if len(argv) > 1 else "ledger.db"
-    asset = argv[2] if len(argv) > 2 else "SPY"
+    pos = [a for a in argv[1:] if not a.startswith("--")]
+    if pos and not pos[0].endswith(".db"):
+        raise SystemExit(f"参数顺序是 <db> [asset] [issue_date]；{pos[0]!r} 不是 .db 路径")
+    db = pos[0] if pos else "data/ledger.db"
+    asset = pos[1] if len(pos) > 1 else "SPY"
     conn = connect(db)
     last = conn.execute(
         "SELECT MAX(session_date) FROM daily_observation WHERE asset_id=?", (asset,)
     ).fetchone()[0]
     demo = "--demo" in argv
-    issue_day = next((a for a in argv[3:] if not a.startswith("--")), last)
-    issued_dt = datetime.fromisoformat(f"{issue_day}T07:20:00-05:00")
-    if issued_dt > datetime.now(ET) and not demo:
+    explicit = pos[2] if len(pos) > 2 else None
+    issue_day = explicit or next_issue_day(last)
+    now = datetime.now(ET)
+    issued_dt = datetime.fromisoformat(f"{issue_day}T07:20:00").replace(tzinfo=ET)
+    if issued_dt > now and not demo and explicit:
         raise SystemExit(
             f"issue_day {issue_day} 07:20 ET 尚未到达；对未来发布日的预测是 DEMO，"
             f"加 --demo 只打印不写账本"
         )
     built = build(conn, asset, issue_day)
-    if demo:
-        print(f"[DEMO — 不写账本] issue_day={issue_day} 输入截止=前一交易日收盘")
+    if demo or not explicit:
+        why = "--demo" if demo else "未指定发布日"
+        print(f"[DEMO — 不写账本 ({why})] issue_day={issue_day} 输入截止=前一交易日收盘")
         for f in built:
             print(f"{f.horizon_id:10s} target={f.target_date:10s} p_up={f.p_up:.4f} "
                   f"q10..q90={f.quantiles[0]:+.4f}..{f.quantiles[-1]:+.4f}")

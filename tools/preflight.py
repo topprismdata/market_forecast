@@ -7,32 +7,70 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime
+import datetime as _dt
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from ledger.calendar import nyse_sessions  # noqa: E402
 from ledger.ledger import ET, chain_head, connect  # noqa: E402
 
 MIN_BARS = 61  # sigma60 需要 61 根收盘价
 
 
-# 时间戳违规：发布日 <= 该资产数据截止日（最后一根 bar 的 session_date）。
-# 合法前瞻预测必须 issue_day > 数据截止日（数据截止于前一交易日 16:05，发布在次日 07:20）。
-# v0 首次运行把 issue_day 设成最后一个 bar 的日期 → issue_day == 数据截止日 →
-# "用过去发布日预测未来"。append-only 账本删不掉这类行，只能拒绝该库用于生产。
+def _shift(day: str, n: int) -> str:
+    """自然日平移，不吃交易日历（日历只认 2026–2028，往前找 40 天要越过它）。"""
+    return (_dt.date.fromisoformat(day) + _dt.timedelta(days=n)).isoformat()
+
+
 def contaminated_rows(conn) -> list[str]:
-    cutoff = {
-        a: d
-        for a, d in conn.execute(
-            "SELECT asset_id, MAX(session_date) FROM daily_observation GROUP BY asset_id"
-        )
-    }
-    return [
-        f"{fid[:14]} issue={issued[:10]} cutoff={cutoff.get(asset)} target={tgt}"
-        for fid, asset, issued, tgt in conn.execute(
-            "SELECT forecast_id, asset_id, issued_at, target_date FROM forecast_ledger"
-        )
-        if asset in cutoff and issued[:10] <= cutoff[asset]
-    ]
+    """逐行判定：该预测是否消费了发布时还拿不到的收盘。
+
+    合法前瞻预测只消费 issue_day 前最后一个交易日的收盘（该日 16:05 ET 可得）；发布在 07:20 ET。
+    违规三种：
+      1. 库里有 session_date ∈ (input_day, issue_day] 且 available_at <= issued_at 的 bar（偷看）；
+      2. input_day 那根 bar 缺失；
+      3. input_day 那根 available_at > issued_at（发布时还没闭市）。
+    只看 (input_day, issue_day] 这段窗口——不取全局 MAX(session_date)，
+    否则数据一推进，前两天合法的行全变假阳性（append-only 删不掉，等于判死整库）。
+    """
+    bad: list[str] = []
+    ledger = conn.execute(
+        "SELECT forecast_id, asset_id, issued_at FROM forecast_ledger"
+    ).fetchall()
+    for fid, asset, issued in ledger:
+        issued_at = datetime.fromisoformat(issued)
+        issue_day = issued_at.astimezone(ET).date().isoformat()
+        try:
+            prior = nyse_sessions(asset, _shift(issue_day, -40), issue_day)[:-1]
+        except Exception as exc:  # 日历表外：不猜，报出来
+            bad.append(f"{fid[:14]} issue={issued[:10]}: 日历无法判定 input day ({exc})")
+            continue
+        if not prior:
+            bad.append(f"{fid[:14]} issue={issued[:10]}: issue_day 前无交易日")
+            continue
+        input_day = prior[-1]
+        window = conn.execute(
+            "SELECT session_date, available_at FROM daily_observation"
+            " WHERE asset_id=? AND session_date >= ? AND session_date <= ?"
+            " ORDER BY session_date",
+            (asset, input_day, issue_day),
+        ).fetchall()
+        input_avail = None
+        leaked = None
+        for day, avail in window:
+            if day == input_day:
+                input_avail = avail
+            elif datetime.fromisoformat(avail) <= issued_at:
+                leaked = day
+        if leaked is not None:
+            bad.append(f"{fid[:14]} issue={issued[:10]}: 消费了 input_day={input_day} 之后的 "
+                       f"{leaked} 收盘（available_at 早于发布）")
+        elif input_avail is None:
+            bad.append(f"{fid[:14]} issue={issued[:10]}: 缺少输入日 {input_day} 的 bar")
+        elif datetime.fromisoformat(input_avail) > issued_at:
+            bad.append(f"{fid[:14]} issue={issued[:10]}: 输入日 {input_day} 的 bar "
+                       f"available_at={input_avail} 晚于发布")
+    return bad
 
 
 def check(db: str, asset: str) -> int:

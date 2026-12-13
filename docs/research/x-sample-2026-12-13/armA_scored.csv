@@ -1,0 +1,21 @@
+idx,url,posted_at_utc,target,direction,horizon,falsifiable,realized_1d,realized_5d,notes
+1,https://x.com/Ryanbuckets777/status/2131983548840345656,2026-12-13T05:24:23.000Z,SPY,up,12/18 opex,yes,,,买 12/18 到期 SPY 看涨期权
+2,https://x.com/o0kingreyes0o/status/2131982131253706754,2026-12-13T05:18:45.000Z,,,,no,,,仅情绪，无方向无期限
+3,https://x.com/Sri_kanthp/status/2131981865053774326,2026-12-13T05:17:41.000Z,SPY,down,破 324 后,yes,,,AAPL 破位拖 SPY 下探 298/274
+4,https://x.com/AnthonySandford/status/2131981188533240231,2026-12-13T05:15:00.000Z,,,,no,,,flow 复盘，非前瞻
+5,https://x.com/silentmax/status/2131981101275238872,2026-12-13T05:14:39.000Z,,,,no,,,只有 ticker + 情绪
+6,https://x.com/NorthWestSasqu1/status/2131980498197201041,2026-12-13T05:12:15.000Z,,,,no,,,仅口号
+7,https://x.com/iWatchUSleeeep/status/2131980426759508137,2026-12-13T05:11:58.000Z,SPY,down,本周,yes,,,看跌旗形下破 + 50 周均线受阻；周度节点 698/710
+8,https://x.com/IainInvests/status/2131978438118441294,2026-12-13T05:04:04.000Z,,,,no,,,疑问句，无承诺方向；期限=一月也无标的价位
+9,https://x.com/SPXplays/status/2131976604180205831,2026-12-13T04:56:47.000Z,,,,no,,,卖订阅，站外链接
+10,https://x.com/JC_GetRichSlow/status/2131976055712068077,2026-12-13T04:54:36.000Z,RSP,down,12/24,yes,,,等权 RSP 缺口 24 日前回补，市场整体转下
+11,https://x.com/wevest171/status/2131975572188434610,2026-12-13T04:52:41.000Z,,,,no,,,引流社群
+12,https://x.com/reader20/status/2131975148446322693,2026-12-13T04:51:00.000Z,,,,no,,,50/50 + 引用的『多年熊市』期限不可执行
+13,https://x.com/DVI_Newsletter/status/2131975131492950319,2026-12-13T04:50:56.000Z,,,,no,,,文章引流
+14,https://x.com/SPXplays/status/2131975087754825732,2026-12-13T04:50:45.000Z,,,,no,,,事件日历，无方向
+15,https://x.com/GKaparakos/status/2131974878551314888,2026-12-13T04:49:55.000Z,,,,no,,,只有 ticker 无主张
+16,https://x.com/DVI_Newsletter/status/2131974842807382123,2026-12-13T04:49:47.000Z,,,,no,,,营销
+17,https://x.com/JC_GetRichSlow/status/2131974803112570969,2026-12-13T04:49:37.000Z,,,,no,,,方向明确（等权转下）但无期限
+18,https://x.com/JC_GetRichSlow/status/2131974492398481745,2026-12-13T04:48:23.000Z,,,,no,,,COST 目标 600-700，方向明确但无期限
+19,https://x.com/pooperred/status/2131974203838722077,2026-12-13T04:47:15.000Z,,,,no,,,引用他人业绩
+20,https://x.com/JC_GetRichSlow/status/2131973536361431417,2026-12-13T04:44:35.000Z,,,,no,,,XLP 看空，方向明确但无期限
