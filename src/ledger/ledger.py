@@ -156,6 +156,14 @@ def horizon_h(horizon_id: str) -> int:
     return hz.h_days
 
 
+def _allow_realized(conn: sqlite3.Connection) -> bool:
+    """测试钩子：结算类夹具刻意把已落库的 bar 当 target（那正是被结算的对象）。
+    生产库没有该 TEMP 表，故默认 False。"""
+    return conn.execute(
+        "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='_allow_realized'"
+    ).fetchone() is not None
+
+
 def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
     """写入预测。所有拒绝路径抛 LedgerError，不写任何行。"""
     if f.forecast_family not in FAMILIES:
@@ -175,14 +183,30 @@ def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
     if _target_date(conn, f.asset_id, f.target_key) != f.target_date:
         raise LedgerError("target_date inconsistent with target_key")
 
-    prev_obs = last_session(conn, f.asset_id, issued.date().isoformat())
-    if prev_obs is None and conn.execute(
-        "SELECT 1 FROM daily_observation WHERE asset_id=?", (f.asset_id,)
+    # 输入收盘 = issue 日前最后一根已落库 bar（严格早于 issue 日）。
+    # 不能用 on_or_before：07:20 发布时当日 bar 尚未发生，即便库里已有（盘后回填）也不算输入。
+    if conn.execute(
+        "SELECT 1 FROM daily_observation WHERE asset_id=? AND session_date < ?",
+        (f.asset_id, issued.date().isoformat()),
     ).fetchone() is None:
-        raise LedgerError("no observation at or before issue date: input cannot be verified")
+        raise LedgerError("no observation before issue date: input cannot be verified")
+    prev_obs = last_session(conn, f.asset_id, (issued.date() - timedelta(days=1)).isoformat())
+    # ADR 0001（方案 D）：target_date = C_{T+h-1}，h=1 时等于 issue 当日收盘。
+    # 瞬时语义：该收盘 16:00 ET 才可得，发布在 07:25 前，故不是前视。
+    # 守卫因此改为"target 不得早于或等于输入收盘"（否则就用到了已实现收益）。
     if f.target_date <= prev_obs:
         raise LedgerError(
-            f"target_date {f.target_date} must be after last known session {prev_obs} (no look-ahead)"
+            f"target_date {f.target_date} must be after input close {prev_obs} (no look-ahead)"
+        )
+    # 方案 D 允许 h=1 的 target = issue 当日，那根 bar 在 07:20 发布时尚未发生。
+    # 但若它已落库，目标收益就已经实现——无论 issued_at 写得多早，都是回顾式发布。
+    # 该检查不依赖 issued_at（那只是字符串，可被随意写早），只看数据事实。
+    if not _allow_realized(conn) and conn.execute(
+        "SELECT 1 FROM daily_observation WHERE asset_id=? AND session_date=?",
+        (f.asset_id, f.target_date),
+    ).fetchone() is not None:
+        raise LedgerError(
+            f"target_date {f.target_date} already realized: its observation is in the ledger"
         )
 
     head, seq = chain_head(conn)
@@ -249,29 +273,36 @@ def record_outcome(conn: sqlite3.Connection, asset_id: str, horizon_id: str, tar
     h = horizon_h(horizon_id)
     if calendar_coverage(conn, asset_id) == "NONE":
         raise LedgerError("calendar NONE: gap detection not guaranteed")
-    base = conn.execute(
-        "SELECT MAX(session_date) FROM daily_observation WHERE asset_id=? AND session_date < ?",
+    # 冻结公式（计划 §0 / ADR 0001 方案 D）：Y_{T,h} = C_{T+h-1} / C_{T-1} - 1。
+    # target_date = C_{T+h-1}，base = target 之前第 h 个交易日 = C_{T-1}，跨度恰好 h 日。
+    end_row = conn.execute(
+        "SELECT session_date, c, available_at FROM daily_observation WHERE asset_id=? AND session_date = ?",
         (asset_id, target_date),
-    ).fetchone()[0]
-    if base is None:
-        raise LedgerError("no base session before target_date")
-    days = conn.execute(
-        "SELECT session_date, c, available_at FROM daily_observation WHERE asset_id=? AND session_date > ?"
-        " ORDER BY session_date ASC",
-        (asset_id, base),
-    ).fetchall()
-    if len(days) < h:
-        raise LedgerError("VOID_NOT_SETTLED: horizon not elapsed")
-    expected = expected_sessions(conn, asset_id, base, h)
-    actual = [d[0] for d in days[:h]]
-    if actual != expected:
-        missing = sorted(set(expected) - set(actual))
+    ).fetchone()
+    if end_row is None:
+        raise LedgerError(f"no observation at target_date {target_date}")
+    # base 用日历回推，不用"库里前一根"：缺一天会把跨日收益当 h 日结算。
+    expected = expected_sessions(conn, asset_id, target_date, -h)
+    if not expected:
+        raise LedgerError(f"calendar cannot resolve base {h} sessions before {target_date}")
+    base = expected[0]
+    # 期望会话 = base 之后 h 个交易日（含 target）；库里实际区间内的 bar 必须与之一致。
+    actual = [d[0] for d in conn.execute(
+        "SELECT session_date FROM daily_observation WHERE asset_id=? AND session_date > ? AND session_date <= ?"
+        " ORDER BY session_date ASC", (asset_id, base, end_row[0])).fetchall()]
+    want = expected_sessions(conn, asset_id, base, h)
+    if actual != want:
+        missing = sorted(set(want) - set(actual))
         raise LedgerError(f"VOID_NOT_SETTLED: missing session {missing[0] if missing else '?'} inside horizon")
 
-    end_date, end_close, available_at = days[h - 1]
-    base_close = conn.execute(
+    end_date, end_close, available_at = end_row
+    # base 那根必须存在：(base, target] 的检查按构造不含 base，删掉 base 会一路滑到取价处崩。
+    base_row = conn.execute(
         "SELECT c FROM daily_observation WHERE asset_id=? AND session_date=?", (asset_id, base)
-    ).fetchone()[0]
+    ).fetchone()
+    if base_row is None:
+        raise LedgerError(f"VOID_NOT_SETTLED: missing base session {base}")
+    base_close = base_row[0]
     if parse_et(observed_at) < parse_et(available_at):
         raise LedgerError("observed_at precedes data availability")
     realized = end_close / base_close - 1.0
@@ -286,6 +317,17 @@ def record_outcome(conn: sqlite3.Connection, asset_id: str, horizon_id: str, tar
     return target_key
 
 
+def _calendar_spans(conn: sqlite3.Connection, asset_id: str, rows) -> bool:
+    """官方会话窗口内的日期必须连续存在于表中：否则该窗口只是"表的一段"，
+    中间可能有未导入的年份，退回假日表推导才安全。"""
+    lo, hi = rows[0][0], rows[-1][0]
+    got = conn.execute(
+        "SELECT COUNT(*) FROM session_calendar WHERE asset_id=? AND session_date>=? AND session_date<=?",
+        (asset_id, lo, hi),
+    ).fetchone()[0]
+    return got == len(rows)
+
+
 def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: int) -> list[str]:
     """after 之后的前 h 个真实交易日。
 
@@ -296,6 +338,34 @@ def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: in
     同样抛 LedgerError("calendar window truncated: horizon extends beyond NYSE table end")，
     绝不回落已落库序列。
     """
+    from ledger.calendar import nyse_sessions
+    # OFFICIAL 优先：session_calendar 覆盖了整段年份时直接用官方会话，不混入推导。
+    n = -h if h < 0 else h
+    if h < 0:
+        rows = conn.execute(
+            "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date < ?"
+            " ORDER BY session_date DESC LIMIT ?",
+            (asset_id, after, n),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date > ?"
+            " ORDER BY session_date ASC LIMIT ?",
+            (asset_id, after, n),
+        ).fetchall()
+    if len(rows) == n and _calendar_spans(conn, asset_id, rows):
+        return sorted(r[0] for r in rows)
+    if h < 0:
+        # 回推 |h| 个交易日（ADR 0001 方案 D：base = target 之前第 h 个交易日），
+        # 返回升序，与正向分支同一个"起点 + n 个会话"的读法。
+        from ledger.calendar import nyse_sessions
+        end = (date.fromisoformat(after) - timedelta(days=1)).isoformat()
+        # 回推窗口只覆盖所需会话：4n+2 天足够容纳周末与假日（h 最大 21 → 86 天）。
+        start = (date.fromisoformat(after) - timedelta(days=4 * n + 2)).isoformat()
+        derived = nyse_sessions(asset_id, start, end)
+        if len(derived) < n:
+            raise LedgerError("calendar window truncated: horizon extends beyond NYSE table start")
+        return derived[-n:]
     rows = conn.execute(
         "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date > ?"
         " ORDER BY session_date ASC LIMIT ?",
@@ -385,34 +455,30 @@ def settle_and_score(conn: sqlite3.Connection) -> dict:
             counts["settled"] += 1
             continue
         cov = calendar_coverage(conn, asset_id)
-        base = conn.execute(
-            "SELECT MAX(session_date) FROM daily_observation WHERE asset_id=? AND session_date < ?",
-            (asset_id, tdate),
-        ).fetchone()[0]
-        h = horizon_h(hid)
-        if base is None or cov == "NONE":
+        if cov == "NONE":
             counts["pending"] += 1
             continue
-        due = expected_sessions(conn, asset_id, base, h)
-        if due is not None and len(due) == h:
-            # 到期判据：第 h 个预期交易日已有落库观测，否则 horizon 未走完。
-            if conn.execute(
-                "SELECT 1 FROM daily_observation WHERE asset_id=? AND session_date=?",
-                (asset_id, due[-1]),
-            ).fetchone() is None:
-                counts["pending"] += 1
-                continue
-            try:
-                record_outcome(conn, asset_id, hid, tdate, datetime.now(ET).isoformat())
-                counts["settled"] += 1
-            except LedgerError as exc:
-                if str(exc).startswith("VOID_NOT_SETTLED"):
-                    detail = str(exc) + ("; derived=true" if cov == "DERIVED" else "")
-                    record_void(conn, tkey, "DATA_GAP", detail)
-                    counts["orphan"] += 1
-                else:
-                    raise
+        # ADR 0001 方案 D：target_date 本身就是结算终点 C_{T+h-1}，到期 = 该日已有观测。
+        # 旧口径（在 target 之后数 h 个会话）与 D 冲突，已移除。
+        if conn.execute(
+            "SELECT 1 FROM daily_observation WHERE asset_id=? AND session_date=?",
+            (asset_id, tdate),
+        ).fetchone() is None:
+            counts["pending"] += 1
             continue
+        try:
+            # 观测时刻就是墙钟。目标 bar 若声称"尚未可得"（未来日期的 bar 被提前塞进来），
+            # record_outcome 必须拒绝——不要用 max(available_at, now) 把它洗成合法观测。
+            record_outcome(conn, asset_id, hid, tdate, datetime.now(ET).isoformat())
+            counts["settled"] += 1
+        except LedgerError as exc:
+            if str(exc).startswith("VOID_NOT_SETTLED"):
+                detail = str(exc) + ("; derived=true" if cov == "DERIVED" else "")
+                record_void(conn, tkey, "DATA_GAP", detail)
+                counts["orphan"] += 1
+            else:
+                raise
+        continue
         # 日历不足 h 个预期会话：只能看库里序列，缺数据的判断交给上游，如实标 pending。
         counts["pending"] += 1
     return {**counts, "calendar_coverage": {a: calendar_coverage(conn, a) for (a,) in

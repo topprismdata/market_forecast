@@ -47,32 +47,46 @@ def last_bars(conn, asset, n, before: str):
     return rows[::-1]
 
 
-def build(conn, asset: str, issue_day: str) -> list[Forecast]:
+def predict(conn, asset: str, issue_day: str) -> dict:
+    """模型本体：唯一的预测路径。生产与回测都只走这里，防止两套口径漂移。"""
     rows = last_bars(conn, asset, SIGMA_WINDOW, issue_day)
     if len(rows) < SIGMA_WINDOW + 1:
         raise SystemExit(f"{asset}: issue_day={issue_day} 之前只有 {len(rows)} 根 bar，需要 {SIGMA_WINDOW + 1}")
     closes = [r[1] for r in rows]
     rets = [closes[i] / closes[i - 1] - 1 for i in range(1, len(closes))]
     sigma = statistics.stdev(rets[-SIGMA_WINDOW:])
+    if sigma == 0.0:
+        # 停牌/数据冻结：正态位置尺度族在该退化点无定义。不编造区间，交给调用方拒绝。
+        raise SystemExit(f"{asset}: 最近 {SIGMA_WINDOW} 日收益标准差为 0，v0 对此退化情形无定义")
     r_prev = rets[-1]
     mu = max(-CLIP, min(CLIP, ALPHA * r_prev))
-    p_up = ND.cdf(ALPHA * r_prev / sigma)
-    qs = tuple(round(mu + sigma * ND.inv_cdf(t), 6) for t in QUANTILES)
+    return {
+        "rows": rows,
+        "sigma": sigma,
+        "mu": mu,
+        "r_prev": r_prev,
+        "p_up": ND.cdf(ALPHA * r_prev / sigma),
+        "quantiles": tuple(round(mu + sigma * ND.inv_cdf(t), 6) for t in QUANTILES),
+    }
+
+
+def build(conn, asset: str, issue_day: str) -> list[Forecast]:
+    m = predict(conn, asset, issue_day)
+    rows, sigma, mu, p_up, qs, r_prev = (m["rows"], m["sigma"], m["mu"], m["p_up"],
+                                         m["quantiles"], m["r_prev"])
 
     # 夏令时由 ZoneInfo 换算：硬写 -05:00 会让 3–11 月的 07:20 ET 变成 08:20 ET 写进不可改的链
     issued = datetime.fromisoformat(f"{issue_day}T07:20:00").replace(tzinfo=ET).isoformat()
     input_hash = f"sigma60={sigma:.8f};r_prev={r_prev:.8f};last_session={rows[-1][0]}"
-    # 到期日：issue_day 之后第 h 个**真实交易日**。v0 用 NYSE 假日表（2026–2028）推导，
-    # 不用"已落库序列第 h 条"——那样缺一天就会被当作靶目，把缺口藏进 target_date。
+    # 到期日（ADR 0001 / 方案 D）：Y_{T,h} = C_{T+h-1} / C_{T-1} - 1，计划 §0 冻结公式。
+    # target_date = C_{T+h-1}，即 issue_day 之后第 h-1 个交易日；h=1 时就是 issue_day 当日收盘。
+    # 只用交易日历推导，不用"已落库序列第 h 条"——缺一天会被当靶目，把缺口藏进 target_date。
     from ledger.calendar import nyse_sessions
-    start = (date.fromisoformat(issue_day).fromordinal(
-        date.fromisoformat(issue_day).toordinal() + 1)).isoformat()
     out = []
     for hid in ("H_CLOSE_1", "H_CLOSE_5", "H_CLOSE_10", "H_CLOSE_21"):
         h = horizon_h(hid)
-        span_end = (date.fromisoformat(start).fromordinal(
-            date.fromisoformat(start).toordinal() + 6 * h + 30)).isoformat()
-        sessions = nyse_sessions(asset, start, span_end)
+        span_end = (date.fromisoformat(issue_day) + timedelta(days=6 * h + 30)).isoformat()
+        sessions = nyse_sessions(asset, issue_day, span_end)
         if len(sessions) < h:
             raise SystemExit(f"{hid}: calendar cannot resolve target beyond {span_end}")
         target = sessions[h - 1]

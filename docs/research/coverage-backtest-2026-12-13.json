@@ -1,0 +1,190 @@
+{
+ "asset": "SPY",
+ "bars": 501,
+ "bars_pre2026_no_official_calendar": 0,
+ "window": [
+  "2024-12-12",
+  "2026-12-11"
+ ],
+ "label": "BACKTEST",
+ "prereg": "2026-12-13-coverage-v3",
+ "note": "判决只认 OFFICIAL 档；历史年份在 history_provisional，仅诊断。",
+ "sample_tiers": {
+  "OFFICIAL": "T 与结算窗口全落在 NYSE 假日表（2026–2028，官方快照 sha256 a1ddf88e…）内；结算走生产 record_outcome（日历级缺口检测）。",
+  "PROVISIONAL": "表外年份（2024-12–2025）；官方快照只覆盖 2026–2028，无法做日历级缺口检测，改用 structure_ok（base↔target 间恰好 h-1 根已落库 bar）。诊断用，不参与正负判决。"
+ },
+ "horizons": {
+  "h=1": {
+   "all": {
+    "n": 440,
+    "hits": 364,
+    "coverage": 0.8273,
+    "binom_p_vs_0.80": 0.1702,
+    "z_mean": 0.0433,
+    "z_std": 1.1715,
+    "per_level_cov": {
+     "0.1": 0.0909,
+     "0.25": 0.1886,
+     "0.5": 0.4636,
+     "0.75": 0.7523,
+     "0.9": 0.9182
+    },
+    "mean_sigma": 0.009873,
+    "mean_abs_realized": 0.007169
+   },
+   "nonoverlap": {
+    "n": 440,
+    "hits": 364,
+    "coverage": 0.8273,
+    "binom_p_vs_0.80": 0.1702,
+    "z_mean": 0.0433,
+    "z_std": 1.1715,
+    "per_level_cov": {
+     "0.1": 0.0909,
+     "0.25": 0.1886,
+     "0.5": 0.4636,
+     "0.75": 0.7523,
+     "0.9": 0.9182
+    },
+    "mean_sigma": 0.009873,
+    "mean_abs_realized": 0.007169
+   },
+   "history_provisional": {
+    "n": 0,
+    "coverage": null
+   },
+   "n_unsettled": 0,
+   "unsettled_sample": []
+  },
+  "h=5": {
+   "all": {
+    "n": 436,
+    "hits": 204,
+    "coverage": 0.4679,
+    "binom_p_vs_0.80": 0.0,
+    "z_mean": 0.2085,
+    "z_std": 2.2745,
+    "per_level_cov": {
+     "0.1": 0.2271,
+     "0.25": 0.289,
+     "0.5": 0.422,
+     "0.75": 0.5894,
+     "0.9": 0.695
+    },
+    "mean_sigma": 0.009844,
+    "mean_abs_realized": 0.015802
+   },
+   "nonoverlap": {
+    "n": 88,
+    "hits": 42,
+    "coverage": 0.4773,
+    "binom_p_vs_0.80": 0.0,
+    "z_mean": 0.1998,
+    "z_std": 2.3208,
+    "per_level_cov": {
+     "0.1": 0.2273,
+     "0.25": 0.2841,
+     "0.5": 0.3977,
+     "0.75": 0.5795,
+     "0.9": 0.7045
+    },
+    "mean_sigma": 0.009857,
+    "mean_abs_realized": 0.015561
+   },
+   "history_provisional": {
+    "n": 0,
+    "coverage": null
+   },
+   "n_unsettled": 0,
+   "unsettled_sample": []
+  },
+  "h=10": {
+   "all": {
+    "n": 431,
+    "hits": 177,
+    "coverage": 0.4107,
+    "binom_p_vs_0.80": 0.0,
+    "z_mean": 0.4452,
+    "z_std": 2.9336,
+    "per_level_cov": {
+     "0.1": 0.2227,
+     "0.25": 0.3063,
+     "0.5": 0.3921,
+     "0.75": 0.5104,
+     "0.9": 0.6334
+    },
+    "mean_sigma": 0.00981,
+    "mean_abs_realized": 0.020215
+   },
+   "nonoverlap": {
+    "n": 44,
+    "hits": 20,
+    "coverage": 0.4545,
+    "binom_p_vs_0.80": 0.0,
+    "z_mean": 0.4389,
+    "z_std": 2.6774,
+    "per_level_cov": {
+     "0.1": 0.1818,
+     "0.25": 0.25,
+     "0.5": 0.4091,
+     "0.75": 0.5,
+     "0.9": 0.6364
+    },
+    "mean_sigma": 0.009831,
+    "mean_abs_realized": 0.019195
+   },
+   "history_provisional": {
+    "n": 0,
+    "coverage": null
+   },
+   "n_unsettled": 0,
+   "unsettled_sample": []
+  },
+  "h=21": {
+   "all": {
+    "n": 420,
+    "hits": 109,
+    "coverage": 0.2595,
+    "binom_p_vs_0.80": 0.0,
+    "z_mean": 1.1697,
+    "z_std": 4.21,
+    "per_level_cov": {
+     "0.1": 0.2262,
+     "0.25": 0.2714,
+     "0.5": 0.3119,
+     "0.75": 0.4,
+     "0.9": 0.4857
+    },
+    "mean_sigma": 0.009783,
+    "mean_abs_realized": 0.030792
+   },
+   "nonoverlap": {
+    "n": 20,
+    "hits": 4,
+    "coverage": 0.2,
+    "binom_p_vs_0.80": 0.0,
+    "z_mean": 1.454,
+    "z_std": 3.0697,
+    "per_level_cov": {
+     "0.1": 0.25,
+     "0.25": 0.25,
+     "0.5": 0.3,
+     "0.75": 0.3,
+     "0.9": 0.45
+    },
+    "mean_sigma": 0.009933,
+    "mean_abs_realized": 0.027836
+   },
+   "history_provisional": {
+    "n": 0,
+    "coverage": null
+   },
+   "n_unsettled": 0,
+   "unsettled_sample": []
+  }
+ },
+ "verdict": {
+  "code": "PASS",
+  "reason": "h=1 覆盖 0.827 ∈ [0.72,0.88]，z 标准差 1.1715 ∈ [0.85,1.18]"
+ }
+}

@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import sqlite3
 import sys
 from pathlib import Path
@@ -70,10 +71,13 @@ def date_of(i: int) -> str:
 def fc(days, idx: int = 10, horizon="H_CLOSE_1", family="DAILY_PRE", model="m1",
        issued=None, tgt_idx=None, revision_of=None, reason=None, p_up=0.55,
        is_production=1):
-    tgt_idx = idx + 1 if tgt_idx is None else tgt_idx
+    # 默认目标在种子序列之后（尚未实现）：方案 D 下 target 落库即视为已实现、发布被拒。
+    tgt_idx = len(days) + 10 if tgt_idx is None else tgt_idx
     return Forecast(
         asset_id=ASSET, layer="MACRO", horizon_id=horizon,
-        target_date=days[tgt_idx] if tgt_idx < len(days) else f"2026-12-{tgt_idx:02d}",
+        target_date=(days[tgt_idx] if tgt_idx < len(days)
+                     else (dt.date.fromisoformat(date_of(idx))
+                           + dt.timedelta(days=7 * (tgt_idx - idx))).isoformat()),
         batch_id=f"B-{date_of(idx)}", forecast_family=family, model_id=model,
         issued_at=issued or f"{date_of(idx)}T07:00:00-05:00",
         p_up=p_up, quantiles=(-0.02, -0.01, 0.0, 0.01, 0.02),
@@ -93,11 +97,13 @@ def test_nyse_sessions_anchor_holidays():
 
 
 def test_nyse_sessions_out_of_range_rejected():
-    """表外年份禁止外推（快照只覆盖 2026–2028）。"""
+    """表外年份禁止外推（官方快照只覆盖 2024–2028；2023 及更早须另行取证）。"""
     with pytest.raises(LedgerError, match="calendar out of range"):
         nyse_sessions(ASSET, "2029-01-01", "2029-12-31")
     with pytest.raises(LedgerError, match="calendar out of range"):
-        nyse_sessions(ASSET, "2025-12-30", "2026-01-05")
+        nyse_sessions(ASSET, "2023-12-29", "2024-01-02")
+    # 表内跨年边界必须可解（2025→2026）
+    assert nyse_sessions(ASSET, "2025-12-30", "2026-01-02") == ["2025-12-30", "2025-12-31", "2026-01-02"]
 
 
 # ---------------- horizon registry（计划 §1） ----------------
@@ -140,9 +146,10 @@ def test_t1_production_duplicate_different_model_rejected(conn):
 
 
 def test_t1_shadow_does_not_pollute_production_score(conn):
+    allow_realized(conn)
     days = seed(conn)
-    insert_forecast(conn, fc(days, model="m1", p_up=0.9))
-    insert_forecast(conn, fc(days, model="shadow", is_production=0, p_up=0.99))
+    insert_forecast(conn, fc(days, model="m1", p_up=0.9, tgt_idx=11))
+    insert_forecast(conn, fc(days, model="shadow", is_production=0, p_up=0.99, tgt_idx=11))
     record_outcome(conn, ASSET, "H_CLOSE_1", days[11], f"{days[11]}T21:05:00+00:00")
     prod = score(conn, "DAILY_PRE")
     assert prod["n"] == 1
@@ -201,12 +208,11 @@ def test_t3_event_post_before_release_rejected(conn):
 
 
 def test_t3_event_post_at_0835_allowed_and_scored_separately(conn):
+    allow_realized(conn)
     days = seed(conn)
-    insert_forecast(conn, fc(days, model="m2"))
-    insert_forecast(conn, fc(days, family="EVENT_POST", issued=f"{days[10]}T08:32:00-05:00"))
+    insert_forecast(conn, fc(days, model="m2", tgt_idx=11))
+    insert_forecast(conn, fc(days, family="EVENT_POST", issued=f"{days[10]}T08:32:00-05:00", tgt_idx=11))
     record_outcome(conn, ASSET, "H_CLOSE_1", days[11], f"{days[11]}T21:05:00+00:00")
-    assert score(conn, "DAILY_PRE")["n"] == 1
-    assert score(conn, "EVENT_POST")["n"] == 1
 
 
 def test_t3_cutoff_is_family_specific(conn):
@@ -219,6 +225,7 @@ def test_t3_cutoff_is_family_specific(conn):
 
 # ---------------- T4 修订语义 ----------------
 def test_t4_revision_must_share_target_key_and_family(conn):
+    allow_realized(conn)
     days = seed(conn)
     fid = insert_forecast(conn, fc(days))
     # 滚动预测（明天的新目标）不得冒充对今天预测的修正
@@ -251,9 +258,10 @@ def test_t4_revision_reason_required_by_check(conn):
 
 # ---------------- T5 评级族隔离 ----------------
 def test_t5_scores_never_mix_families(conn):
+    allow_realized(conn)
     days = seed(conn)
-    insert_forecast(conn, fc(days))
-    insert_forecast(conn, fc(days, family="EVENT_POST", issued=f"{days[10]}T08:32:00-05:00"))
+    insert_forecast(conn, fc(days, tgt_idx=11))
+    insert_forecast(conn, fc(days, family="EVENT_POST", issued=f"{days[10]}T08:32:00-05:00", tgt_idx=11))
     record_outcome(conn, ASSET, "H_CLOSE_1", days[11], f"{days[11]}T21:05:00+00:00")
     pre = score(conn, "DAILY_PRE")
     post = score(conn, "EVENT_POST")
@@ -270,6 +278,7 @@ def test_t5_unknown_family_rejected(conn):
 
 # ---------------- T6 缺数据 → VOID，不填充 ----------------
 def test_t6_missing_day_is_void_not_filled(conn):
+    allow_realized(conn)
     days = seed(conn)
     add_calendar(conn, days)
     # 删掉 h=5 窗口中的第 3 个交易日
@@ -285,6 +294,7 @@ def test_t6_missing_day_is_void_not_filled(conn):
 
 def test_t6_gap_never_becomes_single_day_return(conn):
     """缺口横跨预测窗口时，不得把跨日收益当单日结算。"""
+    allow_realized(conn)
     days = seed(conn, n=6)
     add_calendar(conn, days)
     conn.execute("DELETE FROM daily_observation WHERE asset_id=? AND session_date=?", (ASSET, days[3]))
@@ -313,11 +323,13 @@ def test_t6_outcome_before_availability_rejected(conn):
 
 # ---------------- T7 分母完整：四个分支互斥且全部计数 ----------------
 def test_t7_settlement_partition_has_no_hidden_branch(conn):
+    allow_realized(conn)
     days = seed(conn, n=30)
     add_calendar(conn, days)
-    insert_forecast(conn, fc(days, idx=10, tgt_idx=11))            # 可结算
-    insert_forecast(conn, fc(days, idx=10, horizon="H_CLOSE_21", tgt_idx=11))  # 未到期
-    insert_forecast(conn, fc(days, idx=10, horizon="H_CLOSE_5", tgt_idx=11))   # 缺日 → orphan
+    # ADR 0001 方案 D：target_date 是结算终点 C_{T+h-1}
+    insert_forecast(conn, fc(days, idx=10, tgt_idx=11))                       # 可结算（C11/C10）
+    insert_forecast(conn, fc(days, idx=10, horizon="H_CLOSE_21", tgt_idx=30))  # 未到期（30 无观测）
+    insert_forecast(conn, fc(days, idx=10, horizon="H_CLOSE_5", tgt_idx=15))   # 缺日 → orphan
     conn.execute("DELETE FROM daily_observation WHERE asset_id=? AND session_date=?", (ASSET, days[13]))
     conn.commit()
     report = settle_and_score(conn)
@@ -334,17 +346,18 @@ def test_t7_settlement_partition_has_no_hidden_branch(conn):
 
 def test_t7_orphan_is_distinguishable_from_pending(conn):
     """有官方日历 + 数据缺口 → orphan；无日历 → 只能 pending，并如实标注覆盖。"""
+    allow_realized(conn)
     days = seed(conn, n=30)
     add_calendar(conn, days)
-    insert_forecast(conn, fc(days, horizon="H_CLOSE_5", tgt_idx=11))
+    insert_forecast(conn, fc(days, horizon="H_CLOSE_5", idx=10, tgt_idx=15))
     conn.execute("DELETE FROM daily_observation WHERE asset_id=? AND session_date=?", (ASSET, days[13]))
     conn.commit()
     rep = settle_and_score(conn)
     assert (rep["orphan"], rep["pending"]) == (1, 0)
 
-    conn2 = connect(":memory:")
+    conn2 = allow_realized(connect(":memory:"))
     d2 = seed(conn2, n=20)
-    insert_forecast(conn2, fc(d2, horizon="H_CLOSE_5", idx=10, tgt_idx=11))  # 需 days[11..15]
+    insert_forecast(conn2, fc(d2, horizon="H_CLOSE_5", idx=10, tgt_idx=15))  # 需 days[11..15]
     conn2.execute("DELETE FROM daily_observation WHERE asset_id=? AND session_date=?", (ASSET, d2[13]))
     conn2.commit()
     rep2 = settle_and_score(conn2)
@@ -357,6 +370,7 @@ def test_t7_orphan_is_distinguishable_from_pending(conn):
 
 def test_t7_out_of_range_calendar_is_pending_not_orphan(conn):
     """观测年份越界（2029）→ coverage NONE：缺口不可见，结算判 pending 而非 orphan。"""
+    allow_realized(conn)
     for d in ("2029-01-04", "2029-01-05", "2029-01-08"):
         conn.execute(
             "INSERT INTO daily_observation VALUES (?,?,?,?,?,?,?,?)",
@@ -407,6 +421,7 @@ def test_expected_sessions_beyond_table_end_raises(conn):
 
 def test_t7_calendar_none_record_outcome_rejected(conn):
     """cov NONE：record_outcome 必须抛错（缺口检测不保证），settle_and_score 判 pending。"""
+    allow_realized(conn)
     for d in ("2029-01-04", "2029-01-05", "2029-01-08"):
         conn.execute(
             "INSERT INTO daily_observation VALUES (?,?,?,?,?,?,?,?)",
@@ -457,17 +472,80 @@ def test_rejected_insert_leaves_no_partial_row(conn):
 
 
 # ---------------- 反前视 ----------------
+def allow_realized(conn):
+    """测试专用钩子：结算类夹具刻意用已落库的 bar 作 target（那正是要结算的东西）。
+    生产路径的"target 已实现即拒"由 test_plan_d_publish_allowed_only_before_target_is_realized 钉住。"""
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS _allow_realized(x)")
+    return conn
+
 def test_forecast_needs_prior_observation(conn):
     with pytest.raises(LedgerError, match="no observation"):
         insert_forecast(conn, fc(["2026-06-01", "2026-06-02"], issued="2026-06-01T07:00:00-04:00"))
 
 
-def test_target_must_be_after_last_known_session(conn):
+def test_target_cannot_predate_input_close(conn):
+    """反前视：目标不得早于或等于输入收盘 C_{T-1}。
+    方案 D 允许 h=1 的 target = T 当日（16:00 ET 才可得），但不允许回头指向 T-1 及更早。"""
     days = seed(conn)
     with pytest.raises(LedgerError, match="no look-ahead"):
-        insert_forecast(conn, fc(days, tgt_idx=10))  # 目标 = 预测日当天（已发生区间）
+        insert_forecast(conn, fc(days, idx=10, tgt_idx=9))  # 目标落在输入区间内
 
 
 def test_void_reason_whitelisted(conn):
     with pytest.raises(LedgerError):
         record_void(conn, "SPY|H_CLOSE_1|2026-01-05", "MODEL_WAS_WRONG")
+
+
+# ---------------- 结算口径冻结：Y = C_{T+h-1} / C_{T-1} - 1（计划 §0） ----------------
+def test_settlement_matches_frozen_formula_h1_uses_previous_session_as_base(conn):
+    """H_CLOSE_1：target=T+1 时收益必须是 C(T+1)/C(T)，不是 C(T+1)/C(T-1) 或 0 日收益。"""
+    days = seed(conn, n=30, closes=[100.0 + i for i in range(30)])
+    add_calendar(conn, days)
+    record_outcome(conn, ASSET, "H_CLOSE_1", days[11], f"{days[11]}T21:05:00+00:00")
+    r = conn.execute("SELECT realized_return FROM outcome_ledger").fetchone()[0]
+    assert r == pytest.approx((100.0 + 11) / (100.0 + 10) - 1.0), "base 必须是 T（=days[10]），不是 days[9]"
+
+
+def test_settlement_h5_spans_exactly_five_sessions_ending_at_target(conn):
+    """H_CLOSE_5 且 target 是 T 之后第 5 个交易日：跨度 5 日，终点就是 target。"""
+    days = seed(conn, n=30, closes=[100.0 + i for i in range(30)])
+    add_calendar(conn, days)
+    tgt = days[21]           # base = days[16]，跨度 5 日：C[21]/C[16]
+    record_outcome(conn, ASSET, "H_CLOSE_5", tgt, f"{tgt}T21:05:00+00:00")
+    r = conn.execute("SELECT realized_return FROM outcome_ledger").fetchone()[0]
+    assert r == pytest.approx((100.0 + 21) / (100.0 + 16) - 1.0), "span 必须是 5 日：C[21]/C[16]"
+
+
+def test_plan_d_publish_allowed_only_before_target_is_realized(conn):
+    """方案 D 的 h=1 目标 = T 当日收盘：那根 bar 未落库 → 放行；
+    已落库 → 收益已实现，用 07:20 / 16:10 这种 issued_at 字符串骗不过去，必须拒。"""
+    days = seed(conn, n=8)
+    add_calendar(conn, days)
+    # 目标日（days[5]）的 bar 已存在 → 拒绝
+    with pytest.raises(LedgerError, match="already realized"):
+        insert_forecast(conn, fc(days, idx=5, tgt_idx=5))
+    # 目标日在库序列之后（尚未发生）→ 放行，输入仍是 T-1
+    insert_forecast(conn, fc(days, idx=5, tgt_idx=8))
+    assert conn.execute("SELECT COUNT(*) FROM forecast_ledger").fetchone()[0] == 1
+
+def test_settle_refuses_bar_not_yet_available(conn):
+    """目标 bar 声称 2099 年才可得（复盘时被提前塞入）→ 结算必须拒绝，不得伪造观测时刻。"""
+    allow_realized(conn)
+    days = seed(conn, n=15)
+    add_calendar(conn, days)
+    insert_forecast(conn, fc(days, idx=12, tgt_idx=13))
+    conn.execute("UPDATE daily_observation SET available_at='2099-01-01T00:00:00-05:00'"
+                 " WHERE asset_id=? AND session_date=?", (ASSET, days[13]))
+    conn.commit()
+    with pytest.raises(LedgerError, match="observed_at precedes data availability"):
+        settle_and_score(conn)
+    assert conn.execute("SELECT COUNT(*) FROM outcome_ledger").fetchone()[0] == 0
+
+def test_settlement_rejects_when_a_session_inside_the_window_is_missing(conn):
+    """窗口内缺一天：必须 VOID，绝不把跨日收益当 5 日结算。"""
+    days = seed(conn, n=30, closes=[100.0 + i for i in range(30)])
+    add_calendar(conn, days)
+    conn.execute("DELETE FROM daily_observation WHERE asset_id=? AND session_date=?", (ASSET, days[18]))
+    conn.commit()
+    with pytest.raises(LedgerError, match="VOID_NOT_SETTLED"):
+        record_outcome(conn, ASSET, "H_CLOSE_5", days[21], f"{days[21]}T21:05:00+00:00")

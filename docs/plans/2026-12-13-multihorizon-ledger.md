@@ -72,6 +72,7 @@ evaluation_ledger(forecast_id, outcome_id, brier, pinball_sum, hit_dir, eval_ver
 - `DAILY_PRE`：`issued_at`（ET 本地时刻）必须 **< 07:25**。
 - `EVENT_POST`：`released_at ≤ issued_at ≤ released_at + 5min`。v0 的事件表**只登记 08:30 ET 发布的事件**（CPI / NFP / PCE），因此实际窗口是**闭区间 [08:30, 08:35]**，08:35:00 整合法。FOMC（14:00 ET）、ISM（10:00 ET）**不在 v0 范围**，遇到即拒绝；扩事件表须新增版本，不得悄悄放宽窗口。两族各自独立的发布窗口，不是同一个 07:25 一刀切（否则 §8 的事件族永远写不进库）。
 - 两族都要求 `issued_at < outcome.observed_at`；且 `target_date` 必须晚于 `issued_at` 日或之前最近一个已落库交易日（禁止把已发生区间当预测）。
+  - **ADR 0001 方案 D（2026-12-13 用户裁决）**：目标 `target_date = C_{T+h-1}`，h=1 时就是 T 当日收盘。这与上一条不矛盾——约束的是“输入已收盘的 bar”，而 T 日 07:20 发布时 T 的收盘尚未发生（数据可得时刻 16:05 ET）。实现落点：`run_daily.build()` 取 `target = sessions[h-1]`，`ledger.record_outcome()` 取 `base = C_{T-1}`（target 前第 h 个交易日）、跨度恰好 h 日。
 - `prev_hash` 必须指向该链当前头；插入即推进头。
 - 修订只能新增行（`revision_of` 指向旧行），不能 UPDATE 已发布行。
 
@@ -84,6 +85,8 @@ evaluation_ledger(forecast_id, outcome_id, brier, pinball_sum, hit_dir, eval_ver
 | `NONE` | 只能看已落库序列 | **不可信**：从未入库的会话结构上不可见，缺口变成 pending，报告必须标 `calendar_coverage=NONE` |
 
 禁止把 `DERIVED` 当作 `OFFICIAL` 上报。`settle_and_score` 必须返回每个资产的等级。
+
+**日历来源现状（2026-12-13 更新）**：`src/ledger/calendar.py` 的假日表覆盖 **2024–2028**，逐条抄自 `docs/research/nyse/README.md`（2026–2028 为当日直取；2024/2025 为两份 Wayback 官方快照）。2025-01-09 全国哀悼日休市由 ICE 2024-12-30 新闻稿单独取证补入。`tools/import_calendar.py` 把表展开为 1255 个交易日写入 `session_calendar`，使 `calendar_coverage=OFFICIAL`；导入前做双向校验（完整年份的日历会话集必须与已落库 bar 集完全相等）。表外年份（2023 及更早）仍抛 `calendar out of range`，禁止规则外推。
 
 ## 5. v0 模型（对照物，不是"模型"）
 

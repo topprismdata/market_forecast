@@ -1,0 +1,145 @@
+{
+  "version": "2026-12-13-coverage-v3",
+  "purpose": "v0 (alpha=0, sigma60, NORMAL) 区间覆盖率回测。这是 BACKTEST，不是前瞻证据。",
+  "label": "BACKTEST",
+  "preregistered_before_running": true,
+  "population": {
+    "asset": "SPY",
+    "source": "db daily_observation (Yahoo chart, 16:05 ET available_at)",
+    "date_window": "all bars in db; reported so the reader can judge",
+    "min_sigma_obs": 60,
+    "decision": "OOS：预测在 T 日 07:20 ET 发布，只用 session_date < T 的 61 根收盘，与 run_daily.build 同一代码路径。目标日 = C_{T+h-1}（方案 D，下标 i+h-1；h=1 即 T 当日收盘）；realized = close(target)/close(T-1) - 1，跨度恰好 h 个交易日。",
+    "sample_tiers": {
+      "OFFICIAL": "session_calendar 覆盖的日期区间（现为 2024-01-02 … 2028-12-29，来源见 docs/research/nyse/README.md）；结算走生产 record_outcome（日历级缺口检测）。无 session_calendar 时退回假日表首年。",
+      "PROVISIONAL": "表外年份（2024-12–2025）；官方快照只覆盖 2026–2028，无法做日历级缺口检测，改用 structure_ok（base↔target 间恰好 h-1 根已落库 bar）。诊断用，不参与正负判决。"
+    }
+  },
+  "prediction": {
+    "formula": "same as run_daily.build: p_up=Phi(alpha*r/ sigma), quantiles = NORMAL(mu, sigma)",
+    "alpha": 0.0,
+    "sigma_window": 60,
+    "sigma_ddof": 1,
+    "clip": 0.01,
+    "note": "alpha=0 所以方向无信息；覆盖率只检验 sigma 尺度，不检验方向能力。"
+  },
+  "horizons": {
+    "h=1": {
+      "levels": [
+        0.1,
+        0.25,
+        0.5,
+        0.75,
+        0.9
+      ],
+      "nominal_central": 0.8,
+      "span_sessions": 1
+    },
+    "h=5": {
+      "levels": [
+        0.1,
+        0.25,
+        0.5,
+        0.75,
+        0.9
+      ],
+      "nominal_central": 0.8,
+      "span_sessions": 5
+    },
+    "h=10": {
+      "levels": [
+        0.1,
+        0.25,
+        0.5,
+        0.75,
+        0.9
+      ],
+      "nominal_central": 0.8,
+      "span_sessions": 10
+    },
+    "h=21": {
+      "levels": [
+        0.1,
+        0.25,
+        0.5,
+        0.75,
+        0.9
+      ],
+      "nominal_central": 0.8,
+      "span_sessions": 21
+    }
+  },
+  "interval_scaling": "NONE — v0 uses width sigma*sqrt(1) for every horizon (first-run-log 后果2). The h>1 rows are therefore EXPECTED to under-cover if returns scale like sqrt(h); they are diagnostics, not acceptance criteria.",
+  "acceptance": {
+    "primary": "h=1 central 80% interval realized coverage",
+    "pass_band": [
+      0.72,
+      0.88
+    ],
+    "statistic": "two-sided binomial exact test of realized hits vs n at p=0.80; report exact p, do not threshold on p alone",
+    "also_reported": [
+      "per-level coverage for 10/25/50/75/90",
+      "mean width vs mean |realized| (scale check independent of centering)",
+      "std of standardized residual z = r / (sigma) for alpha=0, mu=0: should be ~1.0",
+      "coverage split by realized-return tercile (checks low-vol vs high-vol)",
+      "effective n (independent samples): after h-1 overlapping-window correction the h-day rows use non-overlapping strides"
+    ],
+    "note_v2": "q10..q90 = ±1.2816σ（正态 80% 分位），不是理论 80% 带宽 ±1.6449σ。"
+  },
+  "verdict_rules": [
+    "PASS: h=1 中央覆盖 ∈ [0.72,0.88] AND z_std ∈ [0.85,1.18]",
+    "UNDERCOVER: h=1 中央覆盖 < 0.72",
+    "OVERCOVER: h=1 中央覆盖 > 0.88",
+    "SCALE_MISMATCH: 覆盖在带内但 z_std ∉ [0.85,1.18]",
+    "INSUFFICIENT: 可用 h=1 样本 < 200",
+    "h>1 覆盖显著低于 0.80 记 DIAGNOSIS_NO_HORIZON_SCALING，不作 PASS/FAIL",
+    "INSUFFICIENT 的依据只看 OFFICIAL 档；PROVISIONAL 档无论其覆盖如何都不得把判决翻成 PASS/FAIL（可写进诊断段）。"
+  ],
+  "what_this_cannot_show": [
+    "direction skill (alpha=0 by construction)",
+    "whether q10/q90 were prices obtainable in real time (they are closes)",
+    "any horizon-scaled claim; sigma*sqrt(h) is explicitly not implemented",
+    "survivorship in the 2y window (SPY is hard to delist but the window is one regime)"
+  ],
+  "mutations_required": [
+    "M1 σ 窗口 60→59（弱判据，Δ 小于二项噪声时记录但不当证据）",
+    "M2 输入泄题：允许 session_date <= T",
+    "M4 目标段少算最后一根：n 必须精确减 1",
+    "M5 μ 用 r_prev（α≠0 形态）",
+    "M6 目标错位一天（v1 实际实现）：必须被 target_alignment 不变量抓住"
+  ],
+  "revision_log": [
+    {
+      "from": "v1",
+      "when": "2026-12-13, before any verdict was accepted",
+      "what": "population.decision and target_alignment corrected",
+      "why": "v1 把目标写成 '第 h 个后续日收盘相对 T-1 收盘'，实现取 closes[i-1+h]，即 h 日收益；生产 forecast.target_date 是第 h 个 T 之后的交易日，对应 h+1 个交易日跨度。v1 的 h=1 行测 1 日收益，生产结算 2 日收益，结论不可迁移，作废不引用。",
+      "v1_result_retained": "docs/research/coverage-backtest-2026-12-13.json 标记 SUPERSEDED，仅留错位证据"
+    },
+    {
+      "from": "v2",
+      "when": "2026-12-13, 用户裁决方案 D，在任何 v3 判决产生之前",
+      "what": "target_alignment 改为方案 D；horizons/population 的 target 语义随之改",
+      "why": "计划 §0 冻结 Y_{T,h}=C_{T+h-1}/C_{T-1}-1。v2 把生产实现（target=T 之后第 h 个交易日、跨度 h+1）当作规范，是本末倒置：观测结果与冻结公式不符时应改实现，不是改判据。build() 与 record_outcome 均已按 D 修正（目标取 C_{T+h-1}，base 取 C_{T-1}）。",
+      "v2_result_retained": "v2 无被采纳判决；其运行产物作废（口径即 v2 错位口径）。"
+    },
+    {
+      "from": "v3",
+      "when": "2026-12-13，晚于 v3 的首次运行（已打印 INSUFFICIENT n=178），在任何判决被采纳之前",
+      "what": "新增 PROVISIONAL 档（表外年份，structure_ok 替身校验）与 verdict_rules 的档隔离条款",
+      "why": "首跑后确认官方假日表只有 2026–2028，2024/2025 样本既无日历级缺口检测、也不应被静默丢掉。但判决只认 OFFICIAL 档且 n_min 未变，所以该档对判决完全中性：它只把已存在的 INSUFFICIENT 解释得更完整，不能把结论翻成 PASS/FAIL（test_verdict_reads_official_tier_only 钉住）。",
+      "verdict_unchanged": "INSUFFICIENT（OFFICIAL h=1 n=178 < 200）"
+    },
+    {
+      "from": "v3",
+      "when": "2026-12-13，导入 2024–2028 官方日历（session_calendar OFFICIAL）之后、在采纳任何 PASS 判决之前",
+      "what": "population 的档位边界不再由代码里的年份常量决定，改由 session_calendar 覆盖范围决定；删去回测副本里「裁剪 2026 前 bar」的做法",
+      "why": "v3 的样本上限 178 是日历缺失造成的裁定截断，不是预注册阈值问题。日历补齐后 OFFICIAL 档覆盖全部 501 根 bar（n=440）。档位边界随日历覆盖走，而不是随某个硬编码年份走，避免同一种截断再次发生。",
+      "verdict_before": "INSUFFICIENT（n=178 < 200）——裁定截断所致，非数据不足",
+      "verdict_after": "PASS（h=1 覆盖 0.827，z_std 1.1715，n=440）"
+    }
+  ],
+  "target_alignment": {
+    "status": "SUPERSEDED_BY_ADR_0001_OPTION_D",
+    "note": "v2 沿用生产 build() 的旧 target（T 之后第 h 个交易日，跨度 h+1 日），与计划 §0 冻结公式矛盾；该实现已按 ADR 0001 方案 D 修正，本文件随之改为 v3。"
+  }
+}
