@@ -1,0 +1,43 @@
+{
+  "version": "2026-12-13",
+  "targets": [
+    "SPY",
+    "XLK",
+    "XLF",
+    "XLE",
+    "XLV",
+    "XLI",
+    "XLY",
+    "XLP",
+    "XLU",
+    "XLB",
+    "XLRE",
+    "XLC",
+    "AAPL",
+    "MSFT",
+    "GOOGL",
+    "AMZN",
+    "NVDA",
+    "META",
+    "TSLA"
+  ],
+  "counts_as_falsifiable": [
+    "指明具体标的（或明确的板块/指数）",
+    "给出方向（看多/看空）",
+    "给出期限或可推导的到期日（如'本周''下月''Q1 前'）",
+    "主张在当前价位可执行意义上有内容（不是'长期看好'这类无期限无价位）"
+  ],
+  "does_not_count": [
+    "无标的的宏观感慨",
+    "转述新闻无观点",
+    "无期限的'长期看好'",
+    "事后诸葛（发布时刻晚于事件）",
+    "无法确定发布时刻的截图/转发"
+  ],
+  "decision_rule": {
+    "threshold_posts": 20,
+    "min_falsifiable": 6,
+    "if_below": "信息密度不足，停止建管道",
+    "if_above": "进入第二阶段：δ 标定（≥30 条同源确认样本）"
+  }
+}

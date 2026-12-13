@@ -108,3 +108,21 @@ X 帖子 ──(叙事层)──> 假设生成 ──> 候选实验 ──> 影�
 1. **先做 §1 的 20 篇抽样**（我可以做，需你至少在一个浏览器里登录 X，或你直接给 20 条链接）。
 2. **再决定是否建管道**：§1 通过 + §5 的 `social_claim` 表设计冻结后。
 3. **不进入 v0 生产预测特征**，直到基础模型在非重叠子样本上胜过常数 0.5（计划 §9 已有该门）。
+
+## 8. 抽样执行状态（2026-12-13）
+
+判据已冻结为机器可读的 `docs/research/x-sample-rubric.json`，抽表工具为 `tools/sample_x.py`（4 条测试覆盖 PASS / REJECT / BLOCKED / 缺发布时刻不计数）。
+
+```bash
+python3 tools/sample_x.py collect            # 建 20 行空表
+python3 tools/sample_x.py collect --urls urls.txt   # 从 URL 列表建表
+python3 tools/sample_x.py fill /tmp/x_sample_20.csv --idx 3 --target SPY --direction up --horizon 1w --posted 2026-12-12T14:30:00Z
+python3 tools/sample_x.py score /tmp/x_sample_20.csv   # 0=PASS 1=REJECT 2=BLOCKED
+```
+
+**阻塞点（需要你）**：抽样必须有 20 条真实帖子。当前浏览器 `x.com` 未登录（`hasLogin=false`），且 X 检索结果不可复现，不能由我"大概抓几条"替代——那会污染判据。两条路径任选：
+
+1. 你在任一浏览器登录 X，我从你的关注/列表时间线按标的抓 20 条；
+2. 你直接贴 20 条帖子 URL，我用 `collect --urls` 建表后逐条填发布时刻与主张。
+
+在拿到数据之前，本项保持 BLOCKED，不推进到 API 选型。
