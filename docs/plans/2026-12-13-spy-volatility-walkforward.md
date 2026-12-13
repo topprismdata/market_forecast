@@ -1,0 +1,566 @@
+# SPY 条件尺度 walk-forward 研究 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 在 SPY 15 年日线上，用预注册的 walk-forward 协议比较四个条件尺度估计器（σ̂₆₀ / EWMA / GARCH(1,1) / GJR-GARCH），以 QLIKE 为准，给出 top-1-only 的可复算判决。
+
+**Architecture:** 研究侧完全独立于生产账本：原始 Yahoo payload 落盘 → `data/research.db` 三张数据表（bars_raw / 日历 provenance / 年度取证状态）+ 三张研究表（walkforward_pred / walkforward_fit / verdict）→ 四臂估计器 → walk-forward 运行器 → 独立复算门。生产 `data/ledger.db` 与 `src/ledger/` 只被读取（复用 `calendar.py` 的年份结构约定），不改一行。
+
+**Tech Stack:** Python 3.13 标准库 + numpy 2.x（已装）；pytest；SQLite。无新增依赖。
+
+**Spec:** `docs/specs/2026-12-13-spy-volatility-walkforward-design.md`
+
+## Global Constraints
+
+- 价格基准：Yahoo `quote.close`（原始成交价），**禁止** `adjclose`。
+- 收益口径：$Y_T=C_T/C_{E(T)}-1$，$E(T)$ = 官方日历上 $T$ 的前一交易日。
+- 研究库路径：`data/research.db`；生产库 `data/ledger.db` 只读。
+- 不得修改 `src/ledger/*.py` 与 `src/ledger/schema.sql`。
+- GARCH/GJR 必须自实现；正控（合成序列参数恢复）先于任何真实评估。
+- 全部预注册值（窗口 1000/250/250、预热 253、bootstrap 块长 20、10,000 次、种子 `20261213`、门 $\bar d<0$ 且 95% 上分位 < 0）不得在运行后改。
+- 依赖：仅标准库 + numpy + pytest。不得引入 scipy / arch / pandas。
+- 任何“未取到官方日历的年份”必须标 `MISSING_OFFICIAL`，不得用派生值冒充。
+
+## Review Focus
+
+1. **前视泄漏**：`walkforward_pred` 的某日预测若用到了该日或之后的收盘，QLIKE 会虚假变好 → Task 7 用“打乱未来价格不影响过去预测”的测试钉死。
+2. **Yahoo 价格口径**：混用 `adjclose` 会让历史收益不可复算 → Task 2 用 payload 内 `close` 与 `adjclose` 并存断言只取 `close`。
+3. **日历幽灵日**：官方表多一天/少一天会让 $E(T)$ 错位 → Task 4 用双向等号 + 2025-01-09 类特例钉死。
+4. **GARCH 静默失效**：优化器返回未收敛参数却当成功 → Task 5 要求 converged=0 回退 M0 且被记录。
+5. **判决改写**：verdict 表能被 UPDATE 就等于可以事后翻案 → Task 3 用触发器负例钉死。
+
+---
+
+### Task 1: 研究库 schema 与打开方式
+
+**Review:** per-task — data migration / persisted format
+
+**Files:**
+- Create: `src/research/schema.sql`
+- Create: `src/research/__init__.py`
+- Create: `src/research/db.py`
+- Test: `tests/research/test_research_db.py`
+
+**Interfaces:**
+- Produces: `research.db.open_research(path: str | Path, *, create: bool = True) -> sqlite3.Connection`；常量 `SCHEMA_VERSION = 1`。
+- Produces: 表 `bars_raw, session_calendar_sourced, calendar_year_status, walkforward_pred, walkforward_fit, verdict`（列定义照抄 spec §3.2）。
+- Produces: `tests/research/conftest.py` 提供 `_seeded_db(tmp_path, n=3772)`：用 `nyse_hist.sessions_for_year` 生成会话日期、价格用固定种子随机游走，供 Task 6/7/8 复用（避免每个测试自建）。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_schema_tables_and_triggers(tmp_path):
+    conn = open_research(tmp_path / "r.db")
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert {"bars_raw", "session_calendar_sourced", "calendar_year_status",
+            "walkforward_pred", "walkforward_fit", "verdict"} <= names
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+def test_verdict_is_single_write(tmp_path):
+    conn = open_research(tmp_path / "r.db")
+    conn.execute("INSERT INTO verdict VALUES ('run1','h','NO_GAIN','M2',0.01,0.0,0.02,'{}','2026-12-13T00:00:00Z')")
+    with pytest.raises(sqlite3.IntegrityError, match="single-write"):
+        conn.execute("UPDATE verdict SET verdict='GAIN' WHERE run_id='run1'")
+    with pytest.raises(sqlite3.IntegrityError, match="single-write"):
+        conn.execute("DELETE FROM verdict WHERE run_id='run1'")
+
+def test_pred_is_append_only(tmp_path):
+    conn = open_research(tmp_path / "r.db")
+    conn.execute("INSERT INTO walkforward_pred VALUES ('run1','M0','2020-01-02','2020-01-02',0.01,0.5,0.01,1)")
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        conn.execute("UPDATE walkforward_pred SET sigma=1.0")
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `pytest tests/research/test_research_db.py -v`
+Expected: FAIL，`ModuleNotFoundError: No module named 'research'`
+
+- [ ] **Step 3: 实现**
+
+`src/research/schema.sql` 照抄 spec §3.2 的 DDL（含 4 个触发器）。
+`src/research/db.py`：
+
+```python
+SCHEMA_VERSION = 1
+def open_research(path, *, create=True) -> sqlite3.Connection:
+    # 不存在且 create=False → FileNotFoundError
+    # 新建时 executescript(schema.sql)，PRAGMA user_version 设 1
+    # 存在但 user_version != 1 → RuntimeError（不许静默迁移）
+    # PRAGMA foreign_keys=ON；row_factory 保持默认 tuple
+```
+
+- [ ] **Step 4: 跑测试确认通过**
+
+Run: `pytest tests/research/test_research_db.py -v` → 3 passed
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add src/research tests/research/test_research_db.py
+git commit -m "feat(research): isolated research DB schema with append-only guards"
+```
+
+---
+
+### Task 2: 15 年 SPY payload 拉取与规范化导入
+
+**Files:**
+- Create: `tools/fetch_spy_history.py`
+- Test: `tests/research/test_fetch_history.py`
+
+**Interfaces:**
+- Consumes: `research.db.open_research`
+- Produces: `fetch(range_: str = "15y") -> dict`（原始 payload，带 `User-Agent`，失败重试 3 次退避 2s）
+- Produces: `payload_sha256(payload: dict) -> str`（`json.dumps(sort_keys=True)` 的 sha256）
+- Produces: `normalize(payload: dict) -> list[Bar]`，`Bar = NamedTuple(session_date, o, h, l, c, volume)`；时区 America/New_York；**只取 `quote.close`**；OHLC 任一为 None 的 bar 跳过并计数
+- Produces: `save_payload(payload, outdir: Path) -> Path`（`SPY_15y_YYYYMMDD.json`）
+- Produces: `import_bars(conn, bars, payload_sha, fetched_at, asset="SPY") -> int`（幂等：同 sha 已存在则 0 行新增）
+
+- [ ] **Step 1: 写失败测试（网络打桩，不联网）**
+
+```python
+SAMPLE = {"chart": {"result": [{"timestamp": [<t1>, <t2>],
+    "indicators": {"quote": [{"open": [1.0, None], "high": [2.0, 2.0],
+                              "low": [0.5, 0.5], "close": [1.5, 9.9], "volume": [100, 200]}],
+                   "adjclose": [{"adjclose": [1.2, 7.7]}]}}]}}
+
+def test_normalize_uses_raw_close_not_adjclose():
+    bars = normalize(SAMPLE)
+    assert len(bars) == 1              # 第二根 OHLC 缺 open → 跳过
+    assert bars[0].c == 1.5            # 不是 1.2
+
+def test_normalize_uses_new_york_date():
+    # t1 对应 UTC 2011-12-13 01:00 → ET 2011-12-12
+    assert normalize(SAMPLE)[0].session_date == "2011-12-12"
+
+def test_import_is_idempotent(tmp_path):
+    conn = open_research(tmp_path / "r.db")
+    bars = normalize(SAMPLE)
+    assert import_bars(conn, bars, "shaX", "2026-12-13T00:00:00Z") == 1
+    assert import_bars(conn, bars, "shaX", "2026-12-13T00:00:00Z") == 0
+    assert conn.execute("SELECT COUNT(*) FROM bars_raw").fetchone()[0] == 1
+
+def test_import_rejects_silent_overwrite_on_new_snapshot(tmp_path):
+    conn = open_research(tmp_path / "r.db")
+    import_bars(conn, normalize(SAMPLE), "shaA", "2026-12-13T00:00:00Z")
+    with pytest.raises(RuntimeError, match="payload changed"):
+        import_bars(conn, normalize(SAMPLE), "shaB", "2026-12-14T00:00:00Z")
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `pytest tests/research/test_fetch_history.py -v` → FAIL（`No module named 'fetch_spy_history'`）
+
+- [ ] **Step 3: 实现 `tools/fetch_spy_history.py`**
+
+`normalize` 用 `datetime.fromtimestamp(ts, UTC).astimezone(ZoneInfo("America/New_York")).date().isoformat()`。
+`--save-only` 只落盘 payload 并打印 bars/sha/日期跨度，**不建库、不导入**；导入是 Task 4/6 之后的显式步骤（`import_bars` 由测试与后续任务调用，本任务不联网写库）。
+`import_bars` 先 `SELECT DISTINCT payload_sha256 FROM bars_raw`：空 → 写；相同 → 返回 0；不同 → `RuntimeError("payload changed: use a new research DB")`（15 年历史被新快照重写会破坏可复算，宁可拒绝）。
+`available_at`：按当日 ET 偏移写 `f"{d}T16:05:00{dst_offset}"`，DST 由 `datetime.combine(date, time(16,5), tzinfo=ET).utcoffset()` 取。
+
+- [ ] **Step 4: 跑测试 + 一次真实拉取（人工核对）**
+
+Run: `pytest tests/research/test_fetch_history.py -v` → 4 passed
+Run: `python3 tools/fetch_spy_history.py --save-only` → 落盘 payload，打印 `bars=N sha256=… 2011-12-12..2026-12-11`；N 必须为 3772±0（实测 3772，若不同先查清再继续）。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add tools/fetch_spy_history.py tests/research/test_fetch_history.py
+git commit -m "feat(research): SPY 15y payload fetch/normalize (raw close, ET dates)"
+```
+
+---
+
+### Task 3: 逐 KB 官方休市日表与年度状态
+
+**Files:**
+- Create: `src/research/nyse_hist.py`
+- Modify: `src/ledger/calendar.py`（**只读引用**，不改）
+- Test: `tests/research/test_nyse_hist.py`
+
+**Interfaces:**
+- Produces: `HOLIDAY_TABLE: dict[int, frozenset[str]]`，覆盖 2011–2028：2024–2028 直接引用 `ledger.calendar.NYSE_HOLIDAYS`；2011–2023 为本文件硬编码，逐条来自 `docs/research/nyse/history-2011-2023.md`（Task 4 产出；本任务先用占位注释，测试只校验结构）。
+- Produces: `sessions_for_year(year: int) -> list[str] | None`（未取证年份返回 `None`，不抛错、不派生）
+- Produces: `year_status(year: int) -> str`（`OFFICIAL` / `MISSING_OFFICIAL`）
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_prefilled_years_only():
+    assert HOLIDAY_TABLE[2015] == frozenset({"2015-01-01", "2015-01-19", "2015-02-16",
+        "2015-04-03", "2015-05-25", "2015-07-03", "2015-09-07", "2015-11-26", "2015-12-25"})
+    assert HOLIDAY_TABLE[2016] == frozenset({"2016-01-01", "2016-01-18", "2016-02-15",
+        "2016-03-25", "2016-05-30", "2016-07-04", "2016-09-05", "2016-11-24", "2016-12-26"})
+    for y in (2011, 2012, 2013, 2014, 2017, 2018, 2019, 2020, 2021, 2022, 2023):
+        assert y not in HOLIDAY_TABLE, f"{y} 尚无官方证据，不得预填"
+
+def test_unevidenced_year_returns_none():
+    assert sessions_for_year(2029) is None
+    assert year_status(2029) == "MISSING_OFFICIAL"
+    assert sessions_for_year(2011) is None      # 尚无官方证据
+    assert year_status(2011) == "MISSING_OFFICIAL"
+
+def test_2024_2028_delegates_to_ledger_table():
+    from ledger.calendar import NYSE_HOLIDAYS
+    for y in (2024, 2025, 2026, 2027, 2028):
+        assert HOLIDAY_TABLE[y] == NYSE_HOLIDAYS[y]
+```
+
+- [ ] **Step 2: 跑测试确认失败** → `ImportError`
+
+- [ ] **Step 3: 实现**
+
+`HOLIDAY_TABLE` 2011–2023 的条目**只能**来自 Task 4 的逐年转录。本任务**只预填两年**：
+
+- 2015、2016：本次会话实际抓取了 `web.archive.org/web/20150616150622/…hours-calendars`，其正文表格正是 2015/2016 两列（2015: 除 1/1、1/19、2/16、4/3、5/25、7/4·obs 7/3、9/7、11/26、12/25；2016: 1/1、1/18、2/15、3/25、5/30、7/4、9/5、11/24、12/25·obs 12/26）。
+
+其余 2011–2014、2017–2023 **一律不写入 key**，`sessions_for_year` 返回 `None`、`year_status` 返回 `MISSING_OFFICIAL`，由 Task 4 逐条取证后再补。不得因为“看起来跟别处一致”而预填——那条路正是 2025-01-09 漏掉的根源。
+
+（会话记录：2014-08-22 的 Wayback 抓取是空壳页，正文只有页脚；CDX 显示该 URL 在 2014-08 之前没有可用快照，**所以 2011 年当前没有任何官方证据**。）
+
+- [ ] **Step 4: 跑测试** → 3 passed
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add src/research/nyse_hist.py tests/research/test_nyse_hist.py
+git commit -m "feat(research): historical NYSE holiday table with explicit MISSING_OFFICIAL years"
+```
+
+---
+
+### Task 4: 2011–2023 官方日历取证与转录
+
+**Files:**
+- Create: `docs/research/nyse/history-2011-2023.md`（来源表 + 逐条转录 + sha256）
+- Create: `tools/record_calendar_history.py`
+- Modify: `src/research/nyse_hist.py`（补齐年份）
+- Test: `tests/research/test_calendar_history_import.py`
+
+**Interfaces:**
+- Consumes: `research.db.open_research`、`nyse_hist.HOLIDAY_TABLE`
+- Produces: `record_calendar(conn, year, sessions, source_url, capture_ts, sha256) -> int`（写 `session_calendar_sourced` 与 `calendar_year_status`）
+- Produces: `cross_check_year(conn, year) -> None`：该年 bars 与 sessions **双向等号**，不等即 `SystemExit`
+
+- [ ] **Step 1: 取证（人工，写入 md）**
+
+对每年 2011–2023：从 `http://web.archive.org/cdx/search/cdx?url=nyse.com/markets/hours-calendars&fl=timestamp&filter=statuscode:200&from=<year>&to=<year+1>` 选一个**页面正文含该年两列表格**的快照，`curl` 落盘到 `docs/research/nyse/hours-calendars-wayback-<ts>.html`，记 sha256，再从正文表格逐行转录 10 个休市日到 md。
+
+- [ ] **Step 2: 写失败测试**
+
+```python
+def test_cross_check_rejects_ghost_session(tmp_path):
+    conn = open_research(tmp_path / "r.db")
+    sessions = ["2019-06-03", "2019-06-04"]
+    record_calendar(conn, 2019, ["2019-06-03"], "u", "ts", "sha")
+    conn.executemany("INSERT INTO bars_raw VALUES ('SPY',?,1,1,1,1,100,'p','t','a')",
+                     [("2019-06-03",)])
+    cross_check_year(conn, 2019)          # 日历少一天但库也少一天 → 通过
+    with pytest.raises(SystemExit, match="不等"):
+        record_calendar(conn, 2019, ["2019-06-03", "2019-06-04"], "u", "ts", "sha")
+        conn.executemany("INSERT INTO bars_raw VALUES ('SPY',?,1,1,1,1,100,'p','t','a')", [("2019-06-04",)])
+        cross_check_year(conn, 2019)
+```
+
+- [ ] **Step 3: 跑测试确认失败** → `ImportError`
+
+- [ ] **Step 4: 实现 + 导入**
+
+Run: `python3 tools/record_calendar_history.py data/research.db SPY`（写全部已取证年份，逐年内调 `cross_check_year`）。任何一年比对失败 → 停，不写后续年份。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add docs/research/nyse/history-2011-2023.md docs/research/nyse/*.html tools/record_calendar_history.py src/research/nyse_hist.py tests/research/test_calendar_history_import.py
+git commit -m "feat(research): official NYSE calendar provenance for 2011-2023"
+```
+
+---
+
+### Task 5: 四臂尺度估计器（含 GARCH 正控）
+
+**Review:** per-task — concurrency-free but numerically load-bearing optimization
+
+**Files:**
+- Create: `src/research/scales.py`
+- Test: `tests/research/test_scales.py`
+
+**Interfaces:**
+- Consumes: 无（纯 numpy）
+- Produces: `sigma_m0(y: np.ndarray, i: int, window=60) -> float`（用 `y[i-window:i]`）
+- Produces: `sigma_m1(y: np.ndarray, i: int, lam=0.94, warmup=250) -> float`
+- Produces: `fit_garch(returns_pct: np.ndarray, gjr: bool = False) -> FitResult`，`FitResult = NamedTuple(params: dict, converged: bool, n_iter: int, ll: float, message: str)`
+- Produces: `garch_sigma_path(returns_pct, params, gjr) -> np.ndarray`（与输入等长的条件标准差路径）
+- Produces: `sigma_m2_or_m3(y_train, y_forecast_next, gjr) -> tuple[float, FitResult]`（用训练段拟合，预测训练段之后第一日的 σ）
+
+- [ ] **Step 1: 写正控与结构测试**
+
+```python
+def _sim(w=0.02, a=0.08, b=0.90, g=0.0, n=5000, seed=7):
+    rng = np.random.default_rng(seed)
+    r = np.zeros(n)
+    s2 = w / (1 - a - b)
+    for t in range(1, n):
+        z = rng.standard_normal()
+        s2 = w + a * r[t-1]**2 + g * r[t-1]**2 * (r[t-1] < 0) + b * s2
+        r[t] = np.sqrt(s2) * z
+    return r, (w, a, b, g)
+
+def test_garch_recovers_known_params():
+    r, truth = _sim()
+    fit = fit_garch(r)
+    assert fit.converged
+    for k, v in zip(("w", "a", "b"), truth[:3]):
+        assert abs(fit.params[k] - v) / v < 0.20, (k, fit.params[k], v)
+
+def test_gjr_finds_asymmetry():
+    r, truth = _sim(a=0.02, g=0.10, b=0.88)
+    fit = fit_garch(r, gjr=True)
+    assert fit.converged and abs(fit.params["g"] - 0.10) / 0.10 < 0.30
+
+def test_degenerate_series_not_converged():
+    with pytest.warns(RuntimeWarning):       # 除零由 numpy 发出，不吞掉
+        fit = fit_garch(np.zeros(500))       # 无波动 → 不可识别
+    assert fit.converged is False
+
+def test_m0_uses_only_past():
+    y = np.r_[np.full(10, 0.01), np.full(10, 5.0)]
+    assert sigma_m0(y, 10) == pytest.approx(0.01)
+```
+
+- [ ] **Step 2: 跑测试确认失败** → `ImportError`
+
+- [ ] **Step 3: 实现 `scales.py`**
+
+Nelder–Mead（自实现，支持 2/3 维）、参数变换（$\omega=\exp$）、约束惩罚（越界 → LL = +inf）。正控阈值照 spec §4.3。
+
+- [ ] **Step 4: 跑测试** → 4 passed；若正控不过，先修优化器，**不许**放宽阈值
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add src/research/scales.py tests/research/test_scales.py
+git commit -m "feat(research): M0/M1 estimators and self-implemented GARCH(1,1)/GJR-GARCH with positive control"
+```
+
+---
+
+### Task 6: 预注册文件生成与哈希锚定
+
+**Files:**
+- Create: `tools/write_prereg.py`
+- Create: `docs/research/volatility-walkforward-prereg-2026-12-13.json`（由脚本生成，带 `revision_log`）
+- Test: `tests/research/test_prereg.py`
+
+**Interfaces:**
+- Produces: `build_prereg(conn, freeze_date: str) -> dict`：含 `windows`（由 bars 实际日期算出 10 个窗口的 train_start/train_end/test_start/test_end）、`arms`、`warmup=253`、`train=1000`、`test=250`、`stride=250`、`bootstrap={block_mean:20, n:10000, seed:20261213}`、`gate={mean_lt_zero:True, ci95_upper_lt_zero:True, window_win_rate>=0.60}`、`price_basis`、`calendar_years`（逐年 status）。
+- Produces: `canonical_sha256(prereg: dict) -> str`（`json.dumps(sort_keys=True, separators=(',',':'))`）
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_windows_are_disjoint_and_cover_tail(tmp_path):
+    conn = _seeded_db(tmp_path)             # 3,772 根合成 bar，日期用 nyse_hist 会话
+    p = build_prereg(conn, "2026-12-13")
+    ws = p["windows"]
+    assert len(ws) == 10
+    for a, b in zip(ws, ws[1:]):
+        assert a["test_end"] < b["test_start"]
+        assert a["test_end"] == a["train_end"]   # 测试窗紧接训练窗
+    assert ws[-1]["test_end"] <= "2026-12-11"
+
+def test_prereg_is_stable_hash():
+    p = build_prereg(conn, "2026-12-13")
+    assert canonical_sha256(p) == canonical_sha256(dict(p))
+
+def test_prereg_rejects_short_history(tmp_path):
+    conn = _seeded_db(tmp_path, n=1200)
+    with pytest.raises(SystemExit, match="insufficient history"):
+        build_prereg(conn, "2026-12-13")
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+- [ ] **Step 3: 实现**
+
+窗口由**日历会话**（不是库内 bar）枚举，避免缺 bar 导致错位。`calendar_year_status` 里 `MISSING_OFFICIAL` 的年份列入 `prereg["calendar_years"]`，运行器据此判定 `INSUFFICIENT_EVIDENCE`。
+
+- [ ] **Step 4: 跑测试** → 3 passed；然后真实生成并打印 sha256
+
+Run: `python3 tools/write_prereg.py` → 打印 `prereg sha256=<hex> windows=10`
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add tools/write_prereg.py docs/research/volatility-walkforward-prereg-2026-12-13.json tests/research/test_prereg.py
+git commit -m "feat(research): preregistered walk-forward windows, grid, bootstrap and gate"
+```
+
+---
+
+### Task 7: walk-forward 运行器
+
+**Review:** per-task — look-ahead correctness
+
+**Files:**
+- Create: `tools/run_walkforward.py`
+- Test: `tests/research/test_walkforward.py`
+
+**Interfaces:**
+- Consumes: `scales.*`, `prereg` JSON, `research.db`
+- Produces: `run(conn, prereg: dict, run_id: str) -> dict`：逐窗口逐日写 `walkforward_pred`（4 臂）、逐窗口写 `walkforward_fit`（M2/M3）
+- Produces: `summarize(conn, run_id, prereg) -> dict`（各臂测试期 QLIKE 均值、逐窗口差值、分年差值）
+
+- [ ] **Step 1: 写失败测试（前视泄漏 + 回退规则）**
+
+```python
+def test_future_prices_do_not_change_past_predictions():
+    conn = _seeded_db(tmp_path)
+    run_a = run(conn, PREREG, "runA")
+    _shuffle_prices_after(conn, "2024-01-01", factor=3.0)
+    conn2 = _reopen(tmp_path)
+    run_b = run(conn2, PREREG, "runB")
+    rows = lambda r: conn2.execute(
+        "SELECT arm,target_date,sigma FROM walkforward_pred WHERE run_id=? AND target_date<'2024-01-01'"
+        " ORDER BY arm,target_date", (r,)).fetchall()
+    assert rows(run_a["run_id"]) == rows(run_b["run_id"])
+
+def test_nonconverged_fit_falls_back_to_m0(tmp_path, monkeypatch):
+    monkeypatch.setattr(scales, "fit_garch", lambda *a, **k: scales.FitResult({}, False, 0, float("nan"), "forced"))
+    res = run(conn, PREREG, "runC")
+    fit = conn.execute("SELECT converged FROM walkforward_fit WHERE run_id='runC' AND arm='M2'").fetchall()
+    assert all(c == 0 for (c,) in fit)
+    d = conn.execute("SELECT COUNT(*) FROM walkforward_pred p JOIN walkforward_pred q"
+                     " ON p.target_date=q.target_date WHERE p.run_id='runC' AND q.run_id='runC'"
+                     " AND p.arm='M2' AND q.arm='M0' AND p.sigma=q.sigma").fetchone()[0]
+    assert d > 0
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+- [ ] **Step 3: 实现**
+
+每日：$T$、$E(T)$ 从日历取；$Y_T$ 只有结算时刻可用，但**估计器只用 `bars_raw` 中 `< T` 的行**。测试窗内的每日预测即使 $T$ 的 bar 已入库也必须只用过去——用显式切片 `rows[:i]` 实现，禁止 numpy 全序列滚动后取窗口（那是常见泄漏源）。
+
+- [ ] **Step 4: 跑测试 + 真实运行**
+
+Run: `pytest tests/research/test_walkforward.py -v` → 2 passed
+Run: `python3 tools/run_walkforward.py --run-id r20261213` → 打印各臂 QLIKE 均值；总耗时 < 10 min
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add tools/run_walkforward.py tests/research/test_walkforward.py
+git commit -m "feat(research): walk-forward runner with look-ahead and fallback tests"
+```
+
+---
+
+### Task 8: 判决与独立复算门
+
+**Files:**
+- Create: `src/research/verdict.py`
+- Create: `tools/verify_vol_research.py`
+- Modify: `tools/run_walkforward.py`（末尾调 `decide()` 并写 `verdict`）
+- Test: `tests/research/test_verdict.py`
+
+**Interfaces:**
+- Produces: `block_bootstrap_ci(d: np.ndarray, block_mean=20, n=10000, seed=20261213) -> tuple[float, float]`（stationary bootstrap）
+- Produces: `decide(conn, run_id, prereg) -> dict(verdict, top_arm, qlike_diff, ci_lo, ci_hi, eras_json)`
+- Produces: `tools/verify_vol_research.py`：只读 `research.db`，从 `walkforward_pred` 重算 QLIKE 均值与 CI，与 `verdict` 行比对；任何不一致 exit 1
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_bootstrap_ci_is_deterministic():
+    d = np.random.default_rng(1).normal(0.05, 1.0, 500)
+    assert block_bootstrap_ci(d) == block_bootstrap_ci(d)
+
+def test_decide_no_gain_when_worse():
+    conn = _db_with_diffs(tmp_path, m2_minus_m0=+0.01)
+    r = decide(conn, "runX", PREREG)
+    assert r["verdict"] == "NO_GAIN"
+
+def test_decide_gain_and_top1_only():
+    conn = _db_with_diffs(tmp_path, m2_minus_m0=-0.02, m3_minus_m0=+0.01)
+    r = decide(conn, "runX", PREREG)
+    assert r["top_arm"] == "M2" and r["verdict"] == "GAIN"
+
+def test_insufficient_when_unevidenced_years_dominate():
+    conn = _db_with_diffs(tmp_path, m2_minus_m0=-0.02, missing_years_frac=0.30)
+    assert decide(conn, "runX", PREREG)["verdict"] == "INSUFFICIENT_EVIDENCE"
+
+def test_verifier_detects_tampered_verdict(tmp_path):
+    conn = _db_with_diffs(tmp_path, m2_minus_m0=-0.02)
+    decide(conn, "runX", PREREG)
+    conn.execute("UPDATE verdict SET qlike_diff=0.99 WHERE run_id='runX'")   # 触发器会拒
+```
+
+> 注：第 5 个测试改为断言 UPDATE 抛 `sqlite3.IntegrityError`，并另写一个测试：手工 `INSERT` 一条与重算不符的 verdict（用独立 conn + `DROP TRIGGER` 的副本库），验证 `verify_vol_research.py` 返回非 0。
+
+- [ ] **Step 2: 跑测试确认失败**
+
+- [ ] **Step 3: 实现**
+
+`decide` 的排序键为全测试期 QLIKE 均值，并列按臂名。`eras_json` 记录每个测试窗与每个自然年的 $\bar d$。
+
+- [ ] **Step 4: 跑测试与真实判决**
+
+Run: `pytest tests/research/test_verdict.py -v` → passed
+Run: `python3 tools/verify_vol_research.py --run-id r20261213` → exit 0 且打印 `OK: verdict reproduced`
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add src/research/verdict.py tools/verify_vol_research.py tools/run_walkforward.py tests/research/test_verdict.py
+git commit -m "feat(research): top-1 verdict, stationary bootstrap CI, independent recompute gate"
+```
+
+---
+
+### Task 9: 研究 README 与生产库隔离断言
+
+**Files:**
+- Create: `docs/research/spy-history/README.md`
+- Test: `tests/research/test_isolation.py`
+
+**Interfaces:**
+- Produces: 文档记录 payload sha256、bars 数、窗口表、各臂参数、verdict、限制声明（无 2008、分红入收益、`MISSING_OFFICIAL` 年份）。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_ledger_source_untouched():
+    import ledger.ledger as L, ledger.calendar as C
+    assert not hasattr(L, "research")
+    assert not hasattr(C, "research")
+
+def test_research_db_does_not_reference_ledger_tables(tmp_path):
+    conn = open_research(tmp_path / "r.db")
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert not ({"forecast_ledger", "daily_observation"} & names)
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+- [ ] **Step 3: 写 README**（数据与结果照实填）
+
+- [ ] **Step 4: 跑测试 → 2 passed；全量 `pytest tests/` → 全绿**
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add docs/research/spy-history/README.md tests/research/test_isolation.py
+git commit -m "docs(research): SPY history provenance and research/production isolation"
+```
+
+---
+
+## Self-Review
+
+- **Spec coverage**：§3.1 价格口径→T2；§3.2 研究库→T1；§3.3 日历取证→T3/T4；§4.1 损失→T8；§4.2 四臂→T5；§4.3 GARCH 规范与正控→T5；§4.4 窗口→T6；§4.5 统计门→T8；§4.6 盲期→文档（T9 README），不实现代码（盲期数据尚不存在）。§5 可复算→T6/T8/T9。
+- **Review marks**：T1（persisted format）、T5（数值优化承载）、T7（前视）已标。
+- **类型一致性**：`FitResult` 字段 `params/converged/n_iter/ll/message` 在 T5 定义、T7 消费；`open_research` 签名 T1 定义、T2–T9 消费。
+- **比例**：9 个任务，每个 1–2 个测试 + 实现 + 提交。
