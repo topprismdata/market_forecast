@@ -81,3 +81,18 @@ $$p_{\text{up}}=\Phi\!\left(\frac{0 \cdot r_{T-1}}{\hat\sigma}\right)=\Phi(0)=0.
 副发现：`/tmp/mkt.db` 的最后一根 SPY 收盘是 705.28，`data/ledger.db` 重新拉取后是 705.29 ——
 Yahoo 对同一交易日的收盘值有微小修订。`source_snapshot_hash` 会因此不同（`ea8c91e0…` vs `2f32f738…`），
 这正是快照哈希存在的理由；也说明**生产库应在发布当天重新 seed**，而不是复用几天前的库。
+
+## 定时任务（2026-12-13 装好，未启用真实运行前已验证门禁）
+
+`tools/schedule_install.sh` 写 `~/Library/LaunchAgents/com.marketforecast.daily.plist`，
+工作日 07:30 本地时间执行：
+
+```
+python3 tools/preflight.py data/ledger.db SPY && python3 tools/run_daily.py data/ledger.db SPY
+```
+
+`&&` 保证 preflight 不过就在写账本前中止。stdout/stderr 进 `data/daily.log`。
+
+**未执行安装**：plist 的 `StartCalendarInterval` 按本地时区解释，机器不在 ET 就会错点；
+且 12-14 首次生产需先重 seed（见 `docs/plans/2026-12-14-production-run.md` 步骤 1–3），
+定时任务本身不做 seed。真实启用前需二选一：把机器时区确认/改写为 ET 触发时刻，或在脚本内做 ET 判断。
