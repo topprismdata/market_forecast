@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ledger.calendar import nyse_sessions  # noqa: E402
 from ledger.ledger import (  # noqa: E402
-    HORIZONS, Forecast, LedgerError, connect, chain_head, horizon_h, insert_forecast,
-    record_outcome, record_void, score, settle_and_score,
+    HORIZONS, Forecast, LedgerError, connect, chain_head, expected_sessions, horizon_h,
+    insert_forecast, record_outcome, record_void, score, settle_and_score,
 )
 
 ASSET = "SPY"
@@ -378,6 +378,40 @@ def test_t7_out_of_range_calendar_is_pending_not_orphan(conn):
     rep = settle_and_score(conn)
     assert rep["calendar_coverage"][ASSET] == "NONE"
     assert (rep["orphan"], rep["pending"]) == (0, 1)
+
+
+def test_expected_sessions_out_of_range_raises(conn):
+    """表外年份（无官方日历）：必须抛错，不回落已落库序列（防"有数据就当日历"）。"""
+    for d in ("2029-01-04", "2029-01-05", "2029-01-08"):
+        conn.execute(
+            "INSERT INTO daily_observation VALUES (?,?,?,?,?,?,?,?)",
+            (ASSET, d, 100.0, 100.0, 100.0, 100.0, f"snap-{d}", f"{d}T21:00:00+00:00"),
+        )
+    conn.commit()
+    with pytest.raises(LedgerError, match="calendar out of range"):
+        expected_sessions(conn, ASSET, "2029-01-05", 5)
+
+
+def test_t7_calendar_none_record_outcome_rejected(conn):
+    """cov NONE：record_outcome 必须抛错（缺口检测不保证），settle_and_score 判 pending。"""
+    for d in ("2029-01-04", "2029-01-05", "2029-01-08"):
+        conn.execute(
+            "INSERT INTO daily_observation VALUES (?,?,?,?,?,?,?,?)",
+            (ASSET, d, 100.0, 100.0, 100.0, 100.0, f"snap-{d}", f"{d}T21:00:00+00:00"),
+        )
+    conn.commit()
+    insert_forecast(conn, Forecast(
+        asset_id=ASSET, layer="MACRO", horizon_id="H_CLOSE_1", target_date="2029-01-08",
+        batch_id="B-2029-01-05", forecast_family="DAILY_PRE", model_id="m1",
+        issued_at="2029-01-05T07:00:00-05:00",
+        p_up=0.55, quantiles=(-0.02, -0.01, 0.0, 0.01, 0.02),
+        model_hash="mh", protocol_hash="ph", input_hash="ih",
+    ))
+    with pytest.raises(LedgerError, match="calendar NONE"):
+        record_outcome(conn, ASSET, "H_CLOSE_1", "2029-01-08", "2029-01-08T21:05:00+00:00")
+    rep = settle_and_score(conn)
+    assert rep["calendar_coverage"][ASSET] == "NONE"
+    assert (rep["settled"], rep["void"], rep["orphan"], rep["pending"]) == (0, 0, 0, 1)
 
 
 # ---------------- 额外：链头与不可变 ----------------

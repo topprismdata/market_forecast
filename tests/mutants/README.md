@@ -13,3 +13,4 @@
 | m6_no_immutable_trigger.sql | forecast_ledger 禁 UPDATE 触发器 | T2 update rejected |
 | m7_no_production_filter.py | score() 的 is_production=1 过滤（影子模型可污染正式评分） | T1 shadow_does_not_pollute_production_score |
 | m8_stored_seq_only.py | expected_sessions 的 OFFICIAL/DERIVED 日历路径（退回纯已落库序列，缺口不可见） | T7 orphan_is_distinguishable_from_pending（conn2 DERIVED 段）/ T7 partition |
+| m9_no_calendar_none_guard.py | record_outcome 的 calendar NONE 前置（表外年份静默回落已落库序列） | T7 calendar_none_record_outcome_rejected |

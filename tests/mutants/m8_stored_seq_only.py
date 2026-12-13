@@ -241,11 +241,14 @@ def record_outcome(conn: sqlite3.Connection, asset_id: str, horizon_id: str, tar
                    observed_at: str) -> str:
     """结算：只从 daily_observation 现算。
 
-    交易日历 = 该资产已落库 session 序列。第 k 个交易日缺失即 VOID，绝不跨缺口算收益、绝不填充。
-    （周末/假日不在序列里，不构成缺口；缺失的工作日只能由上游会话清单判定，见 session_calendar 表。）
+    预期会话来自 expected_sessions（OFFICIAL > DERIVED）：第 k 个真实交易日缺失即 VOID，
+    绝不跨缺口算收益、绝不填充。calendar_coverage NONE（表外年份）→ 缺口检测不保证 →
+    直接抛错，不静默回落已落库序列。
     """
     target_key = f"{asset_id}|{horizon_id}|{target_date}"
     h = horizon_h(horizon_id)
+    if calendar_coverage(conn, asset_id) == "NONE":
+        raise LedgerError("calendar NONE: gap detection not guaranteed")
     base = conn.execute(
         "SELECT MAX(session_date) FROM daily_observation WHERE asset_id=? AND session_date < ?",
         (asset_id, target_date),
@@ -286,10 +289,11 @@ def record_outcome(conn: sqlite3.Connection, asset_id: str, horizon_id: str, tar
 def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: int) -> list[str]:
     """after 之后的前 h 个真实交易日。
 
-    来源优先级：session_calendar（OFFICIAL）> NYSE 假日表推导（DERIVED，src/ledger/calendar.py）
-    > 已落库序列（只能证明"库里有"，缺口不可见）。
-    只有前两级可用时才能把"缺一天"与"当天休市"区分开；最后一级缺口不可见，由
-    calendar_coverage 如实标注（此时结算只判 pending，不判 orphan）。
+    来源优先级：session_calendar（OFFICIAL）> NYSE 假日表推导（DERIVED，src/ledger/calendar.py）。
+    表外年份：nyse_sessions 抛 LedgerError("calendar out of range")，不回落已落库序列——
+    此时 calendar_coverage 必为 NONE，缺口检测不保证，调用方必须先查覆盖
+    （record_outcome / settle_and_score 均有该前置）。仅当日历在表内但窗口内不足 h 个
+    会话（逼近表尾）时才回落已落库序列，由调用方按覆盖如实判定。
     """
     if False:
         pass
