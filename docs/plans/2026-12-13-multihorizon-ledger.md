@@ -69,10 +69,21 @@ evaluation_ledger(forecast_id, outcome_id, brier, pinball_sum, hit_dir, eval_ver
 
 不可变约束（每条要有负例测试）：
 - `forecast_id` 与 `(asset_id,target_key,model_hash,horizon_id)` 唯一；重复插入报错而非覆盖。
-- `DAILY_PRE`：`issued_at`（ET 本地时刻）必须 **< 07:25**；`EVENT_POST`：必须落在 **[08:30, 08:35)**（≥ 宏观发布时点 08:30，< 截点 08:35）。实现与测试已按此窗口执行。两族各自独立的发布窗口，不是同一个 07:25 一刀切（否则 §8 的事件族永远写不进库）。
+- `DAILY_PRE`：`issued_at`（ET 本地时刻）必须 **< 07:25**。
+- `EVENT_POST`：`released_at ≤ issued_at ≤ released_at + 5min`。v0 的事件表**只登记 08:30 ET 发布的事件**（CPI / NFP / PCE），因此实际窗口是**闭区间 [08:30, 08:35]**，08:35:00 整合法。FOMC（14:00 ET）、ISM（10:00 ET）**不在 v0 范围**，遇到即拒绝；扩事件表须新增版本，不得悄悄放宽窗口。两族各自独立的发布窗口，不是同一个 07:25 一刀切（否则 §8 的事件族永远写不进库）。
 - 两族都要求 `issued_at < outcome.observed_at`；且 `target_date` 必须晚于 `issued_at` 日或之前最近一个已落库交易日（禁止把已发生区间当预测）。
 - `prev_hash` 必须指向该链当前头；插入即推进头。
 - 修订只能新增行（`revision_of` 指向旧行），不能 UPDATE 已发布行。
+
+### 4.1 交易日历来源（结算缺口检测的前提）
+
+| 等级 | 来源 | 缺口检测 |
+|---|---|---|
+| `OFFICIAL` | `session_calendar` 入库的交易所日历 | 可信：应有会话缺失 → `VOID(DATA_GAP)` |
+| `DERIVED` | 程序推导的 NYSE 假日日历（工作日 − 已知假日，含周六提前/周日推后） | **有条件可信**，报告必须标 `derived=true`；推导错一天会误判 |
+| `NONE` | 只能看已落库序列 | **不可信**：从未入库的会话结构上不可见，缺口变成 pending，报告必须标 `calendar_coverage=NONE` |
+
+禁止把 `DERIVED` 当作 `OFFICIAL` 上报。`settle_and_score` 必须返回每个资产的等级。
 
 ## 5. v0 模型（对照物，不是"模型"）
 
@@ -104,6 +115,7 @@ q = 正态分位数(μ,σ)
 | horizon=1（3 条：宏/中/微） | 组内 Holm，组 α=0.05 | 最先检验 |
 | horizon=5（3 条） | 组内 Holm，组 α=0.05 | h=1 结案后 |
 | horizon=10 / 21（各 3 条） | 只报描述统计，不做显著性 | — |
+| 合计 | 三层 × 6 档 = 18 条链；仅 h=1、5 两档（6 条）进入显著性检验 | — |
 | horizon=63/252（6 条） | `UNTESTABLE`，永久登记 | — |
 
 **纪律**：h=1 组未结案前，禁止看 h=5 组结果后回头改 h=1 模型。
@@ -114,7 +126,7 @@ q = 正态分位数(μ,σ)
 07:25 ET   冻结 input_hash → 生成 DAILY_PRE 全部 horizon → 写 forecast_ledger
 16:05 ET   采集收盘 → outcome_ledger（target_key 到期才写）
 T+1 07:10  评估前日到期目标 → evaluation_ledger + 归因分类
-事件日 08:35 生成 EVENT_POST（独立 family）
+事件日 released_at+≤5min 生成 EVENT_POST（v0 只含 08:30 事件 → 08:30–08:35）
 ```
 
 ## 9. 验收（开工后第一批测试）
