@@ -125,10 +125,12 @@ def test_t3_daily_pre_just_before_0725_allowed(conn):
 def test_t3_event_post_before_release_rejected(conn):
     days = seed(conn)
     # EVENT_POST 不得早于 08:30 发布时点（否则就是拿发布前信息冒充事件后）
-    with pytest.raises(LedgerError, match=r"EVENT_POST must be issued in \[08:30, 08:35\)"):
+    with pytest.raises(LedgerError, match=r"EVENT_POST must be issued in \[08:30, 08:35\]"):
         insert_forecast(conn, fc(days, family="EVENT_POST", issued=f"{days[10]}T08:00:00-05:00"))
-    with pytest.raises(LedgerError, match=r"\[08:30, 08:35\)"):
-        insert_forecast(conn, fc(days, family="EVENT_POST", issued=f"{days[10]}T08:35:00-05:00"))
+    # 08:35:00 整合法（计划 §4：闭区间），08:35:01 才是越界
+    insert_forecast(conn, fc(days, family="EVENT_POST", model="m2", issued=f"{days[10]}T08:35:00-05:00"))
+    with pytest.raises(LedgerError, match=r"\[08:30, 08:35\]"):
+        insert_forecast(conn, fc(days, family="EVENT_POST", model="m3", issued=f"{days[10]}T08:35:01-05:00"))
 
 
 def test_t3_event_post_at_0835_allowed_and_scored_separately(conn):

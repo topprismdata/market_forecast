@@ -1,7 +1,7 @@
 """Ledger v0.1 —— 冻结依据 docs/plans/2026-12-13-multihorizon-ledger.md。
 
 所有约束都是「拒绝写入」型：不合规的状态进不了库，而不是事后报告里提醒。
-时区一律 America/New_York：发布截止 07:25 ET，事件族 08:35 ET。
+时区一律 America/New_York：DAILY_PRE 截止 07:25 ET；EVENT_POST 窗口 [08:30, 08:35] ET（闭区间）。
 """
 from __future__ import annotations
 
@@ -150,11 +150,11 @@ def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
 
     issued = parse_et(f.issued_at)
     # 规则：发布截止。EVENT_POST 允许 08:30 发布后（08:35），DAILY_PRE 必须 07:25 前。
-    # 两族各自的发布窗口（计划 §4）：DAILY_PRE 在 07:25 前，EVENT_POST 在 [08:30, 08:35)。
+    # 两族各自的发布窗口（计划 §4）：DAILY_PRE < 07:25；EVENT_POST 闭区间 [08:30, 08:35]（v0 仅 08:30 ET 事件）。
     if f.forecast_family == "EVENT_POST":
-        if not (CUTOFF_EVENT_RELEASE <= issued.time() < CUTOFF_EVENT):
+        if not (CUTOFF_EVENT_RELEASE <= issued.time() <= CUTOFF_EVENT):
             raise LedgerError(
-                f"EVENT_POST must be issued in [08:30, 08:35) ET, got {f.issued_at}"
+                f"EVENT_POST must be issued in [08:30, 08:35] ET, got {f.issued_at}"
             )
     elif issued.time() >= CUTOFF_DAILY:
         raise LedgerError(f"DAILY_PRE must be issued before 07:25 ET, got {f.issued_at}")
