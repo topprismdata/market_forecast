@@ -8,8 +8,10 @@ NOTE（controller 裁决，覆盖原 brief）：原 brief 的
 与 Task 4（将从 Wayback 快照为 2011–2013/2017–2023 补官方证据）冲突，
 故不编码该断言。代替之：
 - 研究窗口外年份（NEVER_SOURCED，如 2029）→ None + MISSING_OFFICIAL（保留负测试）；
-- PENDING_SOURCING 年份只钉结构守卫 `y not in HOLIDAY_TABLE`
-  （Task 3 不得预填），不断言其返回值。
+- Task 4 裁决 3（2026-12-13）：2011–2013/2017–2023 已取证入表，原
+  `y not in HOLIDAY_TABLE` 守卫改为逐条钉住官方快照发布的日期全集
+  （见 test_task4_years_transcribed_with_exact_published_dates）；
+  PENDING_SOURCING 现为空集。
 """
 from __future__ import annotations
 
@@ -43,15 +45,51 @@ def test_prefilled_years_contain_published_holidays():
         "2015-04-03", "2015-05-25", "2015-07-03", "2015-09-07", "2015-11-26", "2015-12-25"})
     assert HOLIDAY_TABLE[2016] == frozenset({"2016-01-01", "2016-01-18", "2016-02-15",
         "2016-03-25", "2016-05-30", "2016-07-04", "2016-09-05", "2016-11-24", "2016-12-26"})
-    for y in sorted(PENDING_SOURCING):
-        assert y not in HOLIDAY_TABLE, f"{y} 尚无官方证据，不得预填"
 
 
-def test_pending_sourcing_constant_matches_task4_scope():
-    # Task 4 将从 Wayback 快照为这些年份补 HOLIDAY_TABLE；Task 3 一律不预填。
-    assert PENDING_SOURCING == frozenset(
-        {2011, 2012, 2013, 2017, 2018, 2019, 2020, 2021, 2022, 2023})
-    assert not (PENDING_SOURCING & HOLIDAY_TABLE.keys())
+def test_task4_years_transcribed_with_exact_published_dates():
+    # Task 4 裁决 3：2011–2013/2017–2023 已从官方快照取证入表，
+    # 逐条钉住快照发布的日期全集（来源表与 sha256 见
+    # docs/research/nyse/history-2011-2023.md，每个日期注明其快照）。
+    assert HOLIDAY_TABLE[2011] == frozenset({
+        "2011-01-17", "2011-02-21", "2011-04-22", "2011-05-30",
+        "2011-07-04", "2011-09-05", "2011-11-24", "2011-12-26"})
+    assert HOLIDAY_TABLE[2012] == frozenset({
+        "2012-01-02", "2012-01-16", "2012-02-20", "2012-04-06", "2012-05-28",
+        "2012-07-04", "2012-09-03", "2012-10-29", "2012-10-30",  # 含 Sandy
+        "2012-11-22", "2012-12-25"})
+    assert HOLIDAY_TABLE[2013] == frozenset({
+        "2013-01-01", "2013-01-21", "2013-02-18", "2013-03-29", "2013-05-27",
+        "2013-07-04", "2013-09-02", "2013-11-28", "2013-12-25"})
+    assert HOLIDAY_TABLE[2017] == frozenset({
+        "2017-01-02", "2017-01-16", "2017-02-20", "2017-04-14", "2017-05-29",
+        "2017-07-04", "2017-09-04", "2017-11-23", "2017-12-25"})
+    assert HOLIDAY_TABLE[2018] == frozenset({
+        "2018-01-01", "2018-01-15", "2018-02-19", "2018-03-30", "2018-05-28",
+        "2018-07-04", "2018-09-03", "2018-11-22", "2018-12-05",  # 含 Bush 国葬
+        "2018-12-25"})
+    assert HOLIDAY_TABLE[2019] == frozenset({
+        "2019-01-01", "2019-01-21", "2019-02-18", "2019-04-19", "2019-05-27",
+        "2019-07-04", "2019-09-02", "2019-11-28", "2019-12-25"})
+    assert HOLIDAY_TABLE[2020] == frozenset({
+        "2020-01-01", "2020-01-20", "2020-02-17", "2020-04-10", "2020-05-25",
+        "2020-07-03", "2020-09-07", "2020-11-26", "2020-12-25"})
+    assert HOLIDAY_TABLE[2021] == frozenset({
+        "2021-01-01", "2021-01-18", "2021-02-15", "2021-04-02", "2021-05-31",
+        "2021-07-05", "2021-09-06", "2021-11-25", "2021-12-24"})  # 无 Juneteenth
+    assert HOLIDAY_TABLE[2022] == frozenset({
+        "2022-01-17", "2022-02-21", "2022-04-15", "2022-05-30", "2022-06-20",
+        "2022-07-04", "2022-09-05", "2022-11-24", "2022-12-26"})  # 元旦「—」
+    assert HOLIDAY_TABLE[2023] == frozenset({
+        "2023-01-02", "2023-01-16", "2023-02-20", "2023-04-07", "2023-05-29",
+        "2023-06-19", "2023-07-04", "2023-09-04", "2023-11-23", "2023-12-25"})
+
+
+def test_pending_sourcing_empty_after_task4():
+    # Task 4 裁决 3：PENDING_SOURCING 已清空；研究窗口 2011–2028 全部入表。
+    assert PENDING_SOURCING == frozenset()
+    for y in range(2011, 2029):
+        assert y in HOLIDAY_TABLE, f"{y} 应有官方条目"
 
 
 def test_year_outside_research_window_is_never_sourced():

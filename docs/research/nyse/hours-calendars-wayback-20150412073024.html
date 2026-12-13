@@ -1,0 +1,691 @@
+<!--[if HTML5]><![endif]--><!DOCTYPE html><!--[if lte IE 8]><html class="ie8" lang="en"> <![endif]-->
+<!--[if IE 9]><html class="ie9" lang="en"> <![endif]-->
+<!--[if gt IE 9]><!--> <html lang="en"> <!--<![endif]--><head><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no"><title>NYSE: Holidays and Trading Hours</title><meta http-equiv="X-UA-Compatible" content="IE=edge"/><link rel="stylesheet" href="//static.theice.com/icegroupweb-styles/1.7.2/css/nyse.min.css"/><link rel="shortcut icon" href="//static.theice.com/favicons/1.0.0/nyse.ico" type="image/x-icon"/><!--[if lte IE 8]><script src="//static.theice.com/html5shiv/3.7/html5shiv.min.js"></script><link href="//static.theice.com/icegroupweb-styles/1.7.2/html/respond-proxy.html" id="respond-proxy" rel="respond-proxy"/><link href="/publicdocs/cmsdata/nyse/respond.proxy.gif" id="respond-redirect" rel="respond-redirect"/><![endif]-->
+<!--[if lte IE 9]><script src="//static.theice.com/html5-history-api/4.1.15/history.iegte8.js"></script><![endif]-->
+<!--[if IE 8]><script src="//static.theice.com/add-event-listener/0.0.3/add-event-listener.js"></script><![endif]--><script src="//static.theice.com/requirejs/2.1.11/require.min.js"></script><script async="" defer="" src="//survey.g.doubleclick.net/async_survey?site=kc5pseiv5rox3wjhqzfd6lnep4"></script><script>window.ICE = window.ICE || {};
+window.ICE.env = 'ord';
+
+require.config({
+  paths: {
+    shim: ['//cdnjs.cloudflare.com/ajax/libs/es5-shim/2.3.0/es5-shim.min', '//static.theice.com/es5-shim/2.3.0/es5-shim.min'],
+    sham: ['//cdnjs.cloudflare.com/ajax/libs/es5-shim/2.3.0/es5-sham.min', '//static.theice.com/es5-shim/2.3.0/es5-sham.min'],
+    jquery: ['//cdnjs.cloudflare.com/ajax/libs/jquery/1.11.0/jquery.min', '//static.theice.com/jquery/1.11.0/jquery.min'],
+    lodash: ['//cdnjs.cloudflare.com/ajax/libs/lodash.js/2.4.1/lodash.min', '//static.theice.com/lodash/2.4.1/lodash.min'],
+    backbone: ['//cdnjs.cloudflare.com/ajax/libs/backbone.js/1.1.1/backbone-min', '//static.theice.com/backbone/1.1.1/backbone-min'],
+    react: ['//cdnjs.cloudflare.com/ajax/libs/react/0.11.2/react-with-addons.min', '//static.theice.com/react/0.11.2/react-with-addons.min'],
+    highcharts: ['//cdnjs.cloudflare.com/ajax/libs/highcharts/3.0.10/highcharts.src', '//static.theice.com/highcharts/3.0.10/js/highcharts.src'],
+    'highcharts-more': ['//cdnjs.cloudflare.com/ajax/libs/highcharts/3.0.10/highcharts-more.src', '//static.theice.com/highcharts/3.0.10/js/highcharts-more.src'],
+    bootstrap: ['//cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.1.1/js/bootstrap.min', '//static.theice.com/bootstrap/3.1.1/bootstrap.min'],
+    bootstrapDatepicker: '//static.theice.com/bootstrap-datepicker/1.3.0/bootstrap-datepicker.min',
+    chosen: ['//cdnjs.cloudflare.com/ajax/libs/chosen/1.1.0/chosen.jquery.min', '//static.theice.com/chosen/1.1.0/chosen.jquery.min'],
+    jqueryCookie: ['//cdnjs.cloudflare.com/ajax/libs/jquery-cookie/1.4.1/jquery.cookie.min', '//static.theice.com/jquery-cookie/1.4.1/jquery.cookie.min'],
+    recaptcha : '//www.google.com/recaptcha/api/js/recaptcha_ajax',
+    respond: ['//cdnjs.cloudflare.com/ajax/libs/respond.js/1.4.2/respond.min', '//static.theice.com/icegroupweb-styles/1.7.2/js/vendor/respond/respond.min'],
+    modernizr: '//static.theice.com/modernizr/2.7.2/modernizr.min',
+    paginator: '//static.theice.com/cms-pagination/1.0.8/pagination.min',
+    paginatedTable: '//static.theice.com/cms-paginated-table/0.0.6/paginated-table-component.min',
+    jqueryTextchange: '//static.theice.com/ie-shims/1.2.4/jquery-splendid-textchange',
+    'respond-proxy': '/publicdocs/cmsdata/nyse/respond.proxy',
+    'jquery-fullpage': '//static.theice.com/jquery-fullpage/2.0.7/jquery.fullPage.min',
+    'jquery-easing': ['//cdnjs.cloudflare.com/ajax/libs/jquery-easing/1.3/jquery.easing.min', '//static.theice.com/jquery-easing/1.3/jquery.easing.min'],
+    'quote-data': '//static.theice.com/quote-data/1.10.0/quote-data.min',
+    'shared-event-bus': '//static.theice.com/shared-event-bus/1.0.1/shared-event-bus'
+  },
+  map: {
+    'backbone': {
+      'underscore': 'lodash'
+    }
+  },
+  shim: {
+    'highcharts-more': { deps: ['highcharts'] },
+    jqueryCookie: { deps: ['jquery'] },
+    bootstrap: { deps: ['jquery'] },
+    chosen: { deps: ['jquery'] },
+    jqueryTextchange: { deps: ['jquery'] },
+    bootstrapDatepicker: { deps: ['jquery'] },
+    highcharts: { exports: 'Highcharts' },
+    'respond-proxy': { deps: ['respond'] },
+    'jquery-easing': { deps: ['jquery'], exports: '$' },
+    'jquery-fullpage': { deps: ['jquery', 'jquery-easing'], exports: '$' },
+    react: { deps: ['shim', 'sham'] },
+    sham: { deps: ['shim'] }
+  }
+});</script><!--[if lte IE 8]><script>require(['jquery'], function($) {
+  $(function() {
+    $('body').addClass('has-loader-transparent is-loading');
+    require(['respond-proxy'], function() {
+      setTimeout(function() {
+        $('body').removeClass('is-loading');
+      }, 500);
+    });
+  });
+});</script><![endif]--></head><body><div class="container-fluid"><div><div id="content-1500058737"><div class="navdrawer" data-reactid=".43vz2kjy80" data-react-checksum="-1836814692"><div class="navdrawer-mask" data-reactid=".43vz2kjy80.0"></div><div class="navdrawer-content" data-reactid=".43vz2kjy80.1"><div class="navdrawer-toggle" data-reactid=".43vz2kjy80.1.0"></div><div data-reactid=".43vz2kjy80.1.1"><div class="inverse"><a href="/" class="logo logo-nyse-white navdrawer-logo">NYSE</a>
+
+<ul class="sitenav-main">
+  <li><a href="/why-nyse">List with NYSE</a></li>
+  <li><a href="/products">Products</a></li>
+  <li><a href="/markets">Markets</a></li>
+  <li><a href="/data">Data</a></li>
+  <li><a href="/indices">Indices</a></li>
+  <li><a href="/connectivity">Connectivity</a></li>
+  <li><a href="/regulation">Regulation</a></li>
+  <li><a href="http://www.nyseconnect.com">NYSE Connect</a></li>
+</ul>
+
+<ul class="sitenav-main">
+  <li>
+    <a href="https://www.theice.com" class="logo logo-ice-white-small">NYSE</a>
+  </li>
+</ul>
+<ul class="sitenav-main">
+  <li>
+    <a href="https://www.intercontinentalexchange.com" class="logo logo-intercontinental-exchange">Intercontinental
+      Exchange</a>
+  </li>
+</ul></div></div></div></div>
+<script>
+  (function (root) {
+    var props = {"content":"<div class=\"inverse\"><a href=\"/\" class=\"logo logo-nyse-white navdrawer-logo\">NYSE</a>\r\n\r\n<ul class=\"sitenav-main\">\r\n  <li><a href=\"/why-nyse\">List with NYSE</a></li>\r\n  <li><a href=\"/products\">Products</a></li>\r\n  <li><a href=\"/markets\">Markets</a></li>\r\n  <li><a href=\"/data\">Data</a></li>\r\n  <li><a href=\"/indices\">Indices</a></li>\r\n  <li><a href=\"/connectivity\">Connectivity</a></li>\r\n  <li><a href=\"/regulation\">Regulation</a></li>\r\n  <li><a href=\"http://www.nyseconnect.com\">NYSE Connect</a></li>\r\n</ul>\r\n\r\n<ul class=\"sitenav-main\">\r\n  <li>\r\n    <a\r\n      href=\"https://www.theice.com\"\r\n      class=\"logo logo-ice-white-small\">NYSE</a>\r\n  </li>\r\n</ul>\r\n<ul class=\"sitenav-main\">\r\n  <li>\r\n    <a\r\n      href=\"https://www.intercontinentalexchange.com\"\r\n      class=\"logo logo-intercontinental-exchange\">Intercontinental\r\n      Exchange</a>\r\n  </li>\r\n</ul></div>","elementId":"content-1500058737"};
+    var host = 'static.pt.theice.com';
+    if (location.href.match(/^https:\/\/www./)) {
+      host = 'static.theice.com';
+    }
+    var url = 'https://' + host + '/cms-navdrawer/1.1.6/navdrawer-component.min.js';
+
+    function initWithRequireJS() {
+      var host = 'static.pt.theice.com';
+      if (location.href.match(/^https:\/\/www./)) {
+        host = 'static.theice.com';
+      }
+      require([url], function(Navdrawer) {
+        new Navdrawer(props);
+      });
+    }
+
+    function initWithBrowserifyRequire() {
+      navdrawer = require('navdrawer');
+      container = document.getElementById("content-1500058737");
+      navdrawer.render(props, container);
+    }
+
+    function initWithRawScriptTag() {
+      var loading = false, script;
+
+      function init() {
+        if (root && root.ICE && root.ICE.components && root.ICE.components.NavdrawerComponent && root.ICE.components.NavdrawerComponent['1.1.6']) {
+          loading = false;
+          return new root.ICE.components.NavdrawerComponent['1.1.6'](props);
+        }
+        else if (!loading) {
+          loading = true;
+          script = document.createElement('script');
+          script.src = url;
+          document.body.appendChild(script);
+        }
+        setTimeout(init, 100);
+      }
+
+      init();
+    }
+
+
+    if (typeof define === 'function' && define.amd) {
+      initWithRequireJS()
+    } else if (typeof require === 'function') {
+      initWithBrowserifyRequire()
+    } else {
+      initWithRawScriptTag()
+    }
+  }(this));
+</script></div></div><div class="row"><div class="l-content true-grid-10"><div id="content-1500014218"><header class="page-header" data-reactid=".193x0udvegw" data-react-checksum="1725393602"><div class="page-header-parent" data-reactid=".193x0udvegw.0">Markets</div><button id="header-search-button" class="page-header-search" data-reactid=".193x0udvegw.1">Search</button><h1 data-reactid=".193x0udvegw.2">Holidays and Trading Hours</h1></header></div><div class="row"><div class="l-main-column true-grid-7"><div><a name="holidays" title="Holidays - All Markets"></a><section id="content-1500054317"><div class="" id="holidays" data-reactid=".1ikfpca80sg" data-react-checksum="-753036601"><div class="hide" data-reactid=".1ikfpca80sg.0"></div><h3 class="collapsible-section-header" data-reactid=".1ikfpca80sg.1">Holidays - All Markets</h3><div class="collapsible-section-collapsed-content" data-reactid=".1ikfpca80sg.2"><p>All NYSE markets observe U.S. holidays as listed here. Expand the view to see the holidays for 2015 and 2016.</p>
+
+<p>Please note that although NYSE Arca Equities follows the same holiday schedule as the NYSE, on days when the NYSE closes early, NYSE Arca Equities hours may vary due to its extended trading day. Review the NYSE Arca Equities section below for more details.</p><p></p></div><div class="collapsible-section-expanded-content" data-reactid=".1ikfpca80sg.3"><div class="" data-reactid=".1ikfpca80sg.3.0"><ul class="link-list"><li><a href="http://ir.theice.com/~/media/Files/I/Ice-IR/supplemental-volume-info/volume-reporting-tools/trading-days-2015-v2.pdf" target="_blank">Trading Days: 2015 / 2016</a></li></ul>
+
+<table class="table table-data">
+          <thead>
+            <tr>
+              <td>Holiday</td>
+              <td>2015</td>
+              <td>2016</td>
+            </tr></thead>
+            <tr>
+              <td>New Years Day</td>
+              <td>January 1</td>
+              <td>January 1</td>
+            </tr>
+            <tr>
+              <td>Martin Luther King, Jr. Day</td>
+              <td>January 19</td>
+              <td>January 18</td>
+            </tr>
+            <tr>
+              <td>Washington's Birthday*</td>
+              <td>February 16</td>
+              <td>February 15</td>
+            </tr>
+            <tr>
+              <td>Good Friday</td>
+              <td>April 3</td>
+              <td>March 25</td>
+            </tr>
+            <tr>
+              <td>Memorial Day</td>
+              <td>May 25</td>
+              <td>May 30</td>
+            </tr>
+            <tr>
+              <td>Independence Day</td>
+              <td>July 4 (Observed July 3)</td>
+              <td>July 4</td>
+            </tr>
+            <tr>
+              <td>Labor Day</td>
+              <td>September 7</td>
+              <td>September 5</td>
+            </tr>
+            <tr>
+              <td>Thanksgiving Day</td>
+              <td>November 26**</td>
+              <td>November 24**</td>
+            </tr>
+            <tr>
+              <td>Christmas</td>
+              <td>December 25***</td>
+              <td>December 25 (Observed December 26)***</td>
+            </tr>
+          
+          <tfoot>
+          </tfoot>
+        </table>
+
+<p><strong>*</strong> Washington's Birthday was first declared a federal holiday by an 1879 act of Congress. The Monday Holiday Law, enacted in 1968, shifted the date of the commemoration of Washington's Birthday from February 22 to the third Monday in February, but neither that law nor any subsequent law changed the name of the holiday from Washington's Birthday to President's Day. Although the third Monday in February has become popularly known as President's Day, the NYSE's designation of Washington's Birthday as an Exchange holiday (Rule 51) follows the form of the federal holiday outlined above (section 6103(a) of title 5 of the United States Code).</p>
+<p><strong>**</strong> Each market will close early at 1:00 p.m. on Friday, November 27, 2015 and Friday, November 25, 2016 (the day after Thanksgiving). Crossing Session orders will be accepted beginning at 1:00 p.m. for continuous executions until 1:30 p.m. on these dates.</p>
+    <p><strong>***</strong> Each market will close early at 1:00 p.m. on Thursday, December 24, 2015. Crossing Session orders will be accepted beginning at 1:00 p.m. for continuous executions until 1:30 p.m. on this date.</p>
+</div><div class="dynamic-content has-loader is-loading hide" data-reactid=".1ikfpca80sg.3.1"></div><div class="has-loader is-loading hide" data-reactid=".1ikfpca80sg.3.2"></div></div></div></section><a name="nyse" title="NYSE"></a><section id="content-1500014229"><div class="" id="nyse" data-reactid=".nrhjd3od8g" data-react-checksum="1291487757"><div class="hide" data-reactid=".nrhjd3od8g.0"></div><h3 class="collapsible-section-header" data-reactid=".nrhjd3od8g.1">NYSE</h3><div class="collapsible-section-collapsed-content" data-reactid=".nrhjd3od8g.2"></div><div class="collapsible-section-expanded-content" data-reactid=".nrhjd3od8g.3"><div class="" data-reactid=".nrhjd3od8g.3.0"><div class="cms-left tall"><div id="content-1500042539"><h2 class="secondary-header">Trading Hours</h2><p>The NYSE and NYSE MKT are open from Monday through Friday 9:30 a.m. to 4:00 p.m. ET.</p></div><p><ul class="link-list"><li><a href="/markets/hours-calendars#holidays">View Holidays and Holiday Hours</a></li></ul></p></div><script>
+(function() {
+  window.ICE = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    var promise = $.ajax({
+      url      : '/publicdocs/data/nyse/quicklinks.json',
+      dataType : 'json',
+      cache    : false,
+      success  : function(json){
+        window.ICE.data['quicklinks'] = json;
+      }
+    });
+    window.ICE.promises.push(promise);
+  });
+})();
+</script><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-text-paragraphs_1.0.4'] = '//static.theice.com/cms-text-paragraphs/1.0.4/text-paragraphs-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-text-paragraphs_1.0.4'], function($, Component) {
+      var json = {"sections":[{"type":"header","content":"Trading Hours","className":"secondary-header"},{"type":"paragraph","content":"The NYSE and NYSE MKT are open from Monday through Friday 9:30 a.m. to 4:00 p.m. ET.","className":""}],"elementId":"content-1500042539"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-text_1.0.1'] = '//static.theice.com/cms-text/1.0.1/text-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-text_1.0.1'], function($, Component) {
+      var json = {"sections":[{"text":"<ul class=\"link-list\"><li><a href=\"/markets/hours-calendars#holidays\">View Holidays and Holiday Hours</a></li></ul>"}],"elementId":"content-1500042540"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script></div><div class="dynamic-content has-loader is-loading hide" data-reactid=".nrhjd3od8g.3.1"></div><div class="has-loader is-loading" data-reactid=".nrhjd3od8g.3.2"></div></div></div></section><a name="nyse-arca" title="NYSE Arca Equities "></a><section id="content-1500036340"><div class="" id="nyse-arca" data-reactid=".1di8x5lx1q8" data-react-checksum="1987521670"><div class="hide" data-reactid=".1di8x5lx1q8.0"></div><h3 class="collapsible-section-header" data-reactid=".1di8x5lx1q8.1">NYSE Arca Equities </h3><div class="collapsible-section-collapsed-content" data-reactid=".1di8x5lx1q8.2"></div><div class="collapsible-section-expanded-content" data-reactid=".1di8x5lx1q8.3"><div class="" data-reactid=".1di8x5lx1q8.3.0"><div class="cms-left tall"><h2 class="secondary-header">Trading Hours</h2><p><br></p><p class="subheader">Pre-Opening Session: 3:30 a.m. ET</p>
+<ul class="list">
+  <li>Limit orders can be entered and will be queued until the Limit Order Auction at 4 a.m. ET</li>
+</ul>
+<hr class="hr-dotted">
+<p></p><h3 class="subheader">Opening Session: 4:00 a.m. to 9:30 a.m. ET</h3><p><ul class="list">
+  <li>3:59 a.m. to 4:00 a.m. ET - Opening Auction Freeze Period</li>
+  <li>4:00 a.m. ET - Opening Auction</li>
+  <li>9:29 a.m. to 9:30 a.m. ET - Market Order Freeze Period</li>
+  <li>9:30 a.m. ET - Market Order Auction</li>
+</ul></p><p>Orders that are eligible for the Opening Auction may not be cancelled one minute prior to the Opening Session until the conclusion of the Opening Auction.
+</p><p></p><p>Market Orders and Auction-Only Limit Orders may not be canceled. Market Orders and Auction-Only Limit. Orders may not be entered on the same side as an imbalance.</p>
+<hr class="hr-dotted"><p></p><h3 class="subheader">Core Trading Session: 9:30 a.m. to 4:00 p.m. ET</h3><p><ul class="list">
+  <li>3:59 p.m. to 4:00 p.m. ET - Closing Auction Freeze Period</li>
+  <li>4:00 p.m. ET - Closing Auction Run and Closing Price Disseminated. All Day Orders entered for the core session will be canceled.</li>
+</ul></p><p></p><p>Market-on-Close (MOC) and Limit-on-Close (LOC) orders cannot be canceled. MOC and LOC orders may not be entered on the same side as an imbalance.</p><hr class="hr-dotted"><p></p><h3 class="subheader">Extended Hours: 4:00 pm to 8:00 p.m. ET</h3><p><ul class="list">
+  <li>8:00 p.m. ET - Limit Orders entered after 4:00 p.m. ET are canceled.</li>
+  <li>8:01 p.m. ET - Portfolio Crossing System (PCS) Cross Orders are executed at the conclusion of extended trading hours.</li>
+</ul></p><p><ul class="link-list"><li><a href="/markets/hours-calendars#holidays">View Holidays and Holiday Hours</a></li></ul></p></div><script>
+(function() {
+  window.ICE = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    var promise = $.ajax({
+      url      : '/publicdocs/data/nyse/quicklinks.json',
+      dataType : 'json',
+      cache    : false,
+      success  : function(json){
+        window.ICE.data['quicklinks'] = json;
+      }
+    });
+    window.ICE.promises.push(promise);
+  });
+})();
+</script><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-text_1.0.1'] = '//static.theice.com/cms-text/1.0.1/text-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-text_1.0.1'], function($, Component) {
+      var json = {"sections":[{"header":"Trading Hours","text":"<br><p class=\"subheader\">Pre-Opening Session: 3:30 a.m. ET</p>\r\n<ul class=\"list\">\r\n  <li>Limit orders can be entered and will be queued until the Limit Order Auction at 4 a.m. ET</li>\r\n</ul>\r\n<hr class=\"hr-dotted\">\r\n"},{"header":"Opening Session: 4:00 a.m. to 9:30 a.m. ET","isSubheader":"on","text":"<ul class=\"list\">\r\n  <li>3:59 a.m. to 4:00 a.m. ET - Opening Auction Freeze Period</li>\r\n  <li>4:00 a.m. ET - Opening Auction</li>\r\n  <li>9:29 a.m. to 9:30 a.m. ET - Market Order Freeze Period</li>\r\n  <li>9:30 a.m. ET - Market Order Auction</li>\r\n</ul>"},{"text":"Orders that are eligible for the Opening Auction may not be cancelled one minute prior to the Opening Session until the conclusion of the Opening Auction.\r\n"},{"text":"<p>Market Orders and Auction-Only Limit Orders may not be canceled. Market Orders and Auction-Only Limit. Orders may not be entered on the same side as an imbalance.</p>\r\n<hr class=\"hr-dotted\">"},{"header":"Core Trading Session: 9:30 a.m. to 4:00 p.m. ET","isSubheader":"on","text":"<ul class=\"list\">\r\n  <li>3:59 p.m. to 4:00 p.m. ET - Closing Auction Freeze Period</li>\r\n  <li>4:00 p.m. ET - Closing Auction Run and Closing Price Disseminated. All Day Orders entered for the core session will be canceled.</li>\r\n</ul>"},{"text":"<p>Market-on-Close (MOC) and Limit-on-Close (LOC) orders cannot be canceled. MOC and LOC orders may not be entered on the same side as an imbalance.</p><hr class=\"hr-dotted\">"},{"header":"Extended Hours: 4:00 pm to 8:00 p.m. ET","isSubheader":"on","text":"<ul class=\"list\">\r\n  <li>8:00 p.m. ET - Limit Orders entered after 4:00 p.m. ET are canceled.</li>\r\n  <li>8:01 p.m. ET - Portfolio Crossing System (PCS) Cross Orders are executed at the conclusion of extended trading hours.</li>\r\n</ul>"},{"text":"<ul class=\"link-list\"><li><a href=\"/markets/hours-calendars#holidays\">View Holidays and Holiday Hours</a></li></ul>"}],"elementId":"content-1500042525"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script></div><div class="dynamic-content has-loader is-loading hide" data-reactid=".1di8x5lx1q8.3.1"></div><div class="has-loader is-loading" data-reactid=".1di8x5lx1q8.3.2"></div></div></div></section><a name="nyse-mkt" title="NYSE MKT"></a><section id="content-1500014231"><div class="" id="nyse-mkt" data-reactid=".1n57uh87nr4" data-react-checksum="-1679324654"><div class="hide" data-reactid=".1n57uh87nr4.0"></div><h3 class="collapsible-section-header" data-reactid=".1n57uh87nr4.1">NYSE MKT</h3><div class="collapsible-section-collapsed-content" data-reactid=".1n57uh87nr4.2"></div><div class="collapsible-section-expanded-content" data-reactid=".1n57uh87nr4.3"><div class="" data-reactid=".1n57uh87nr4.3.0"><div class="cms-left tall"><div id="content-1500042539"><h2 class="secondary-header">Trading Hours</h2><p>The NYSE and NYSE MKT are open from Monday through Friday 9:30 a.m. to 4:00 p.m. ET.</p></div><p><ul class="link-list"><li><a href="/markets/hours-calendars#holidays">View Holidays and Holiday Hours</a></li></ul></p></div><script>
+(function() {
+  window.ICE = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    var promise = $.ajax({
+      url      : '/publicdocs/data/nyse/quicklinks.json',
+      dataType : 'json',
+      cache    : false,
+      success  : function(json){
+        window.ICE.data['quicklinks'] = json;
+      }
+    });
+    window.ICE.promises.push(promise);
+  });
+})();
+</script><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-text-paragraphs_1.0.4'] = '//static.theice.com/cms-text-paragraphs/1.0.4/text-paragraphs-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-text-paragraphs_1.0.4'], function($, Component) {
+      var json = {"sections":[{"type":"header","content":"Trading Hours","className":"secondary-header"},{"type":"paragraph","content":"The NYSE and NYSE MKT are open from Monday through Friday 9:30 a.m. to 4:00 p.m. ET.","className":""}],"elementId":"content-1500042539"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-text_1.0.1'] = '//static.theice.com/cms-text/1.0.1/text-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-text_1.0.1'], function($, Component) {
+      var json = {"sections":[{"text":"<ul class=\"link-list\"><li><a href=\"/markets/hours-calendars#holidays\">View Holidays and Holiday Hours</a></li></ul>"}],"elementId":"content-1500042540"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script></div><div class="dynamic-content has-loader is-loading hide" data-reactid=".1n57uh87nr4.3.1"></div><div class="has-loader is-loading" data-reactid=".1n57uh87nr4.3.2"></div></div></div></section><a name="nyse-amex-options" title="NYSE Amex Options"></a><section id="content-1500014240"><div class="" id="nyse-amex-options" data-reactid=".dqp3cyzt34" data-react-checksum="-1027949692"><div class="hide" data-reactid=".dqp3cyzt34.0"></div><h3 class="collapsible-section-header" data-reactid=".dqp3cyzt34.1">NYSE Amex Options</h3><div class="collapsible-section-collapsed-content" data-reactid=".dqp3cyzt34.2"></div><div class="collapsible-section-expanded-content" data-reactid=".dqp3cyzt34.3"><div class="" data-reactid=".dqp3cyzt34.3.0"><div class="cms-left tall"><div id="content-1500042533"></div><h2 class="secondary-header">Trading Calendar</h2><p><ul class="link-list"><li><a href="http://www.theocc.com/about/publications/expiration-calendar.jsp" target="_blank">View the Options Clearing Corporation Expiration Calendar</a></li><li><a href="/markets/hours-calendars#holidays">View Holidays and Holiday Hours</a></li></ul></p></div><script>
+(function() {
+  window.ICE = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    var promise = $.ajax({
+      url      : '/publicdocs/data/nyse/quicklinks.json',
+      dataType : 'json',
+      cache    : false,
+      success  : function(json){
+        window.ICE.data['quicklinks'] = json;
+      }
+    });
+    window.ICE.promises.push(promise);
+  });
+})();
+</script><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-table-with-paragraph_1.0.1'] = '//static.theice.com/cms-table-with-paragraph/1.0.1/table-with-paragraph-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-table-with-paragraph_1.0.1'], function($, Component) {
+      var json = {"header":"Trading Hours","topParagraph":"","table":"{\"head\":[],\"body\":[{\"cells\":[{\"content\":\"Equity Options\"},{\"content\":\"9:30 a.m. ET - 4:00 p.m. ET\"}]},{\"cells\":[{\"content\":\"ETF Options\"},{\"content\":\"9:30 a.m. ET - 4:00 p.m. ET\"}]},{\"cells\":[{\"content\":\"ETF Exceptions:<br>DBA, DBB, DBC, DBO, DIA, EEM, IWM, IWN, IWO, KBE, KRE, MDY, MOO, QQQ, SLX, SPY, SVXY,<br>UUP, UNG, UVXY, VIXY, XHB, XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY, XME, XRT\"},{\"content\":\"9:30 a.m. ET - 4:15 p.m. ET\"}]},{\"cells\":[{\"content\":\"Index Options\"},{\"content\":\"9:30 a.m. ET - 4:00 p.m. ET\"}]},{\"cells\":[{\"content\":\"Index Exceptions:<br>MNX, NDX, RUT\"},{\"content\":\"9:30 a.m. ET - 4:15 p.m. ET\"}]},{\"cells\":[{\"content\":\"ETN Options:<br>GAZ, OIL, VXX, VXZ\"},{\"content\":\"9:30 a.m. ET - 4:15 p.m. ET\"}]}],\"foot\":[]}","bottomParagraph":"","elementId":"content-1500042533"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-text_1.0.1'] = '//static.theice.com/cms-text/1.0.1/text-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-text_1.0.1'], function($, Component) {
+      var json = {"sections":[{"header":"Trading Calendar","text":"<ul class=\"link-list\"><li><a href=\"http://www.theocc.com/about/publications/expiration-calendar.jsp\" target=\"_blank\">View the Options Clearing Corporation Expiration Calendar</a><li><a href=\"/markets/hours-calendars#holidays\">View Holidays and Holiday Hours</a></li></ul>"}],"elementId":"content-1500042532"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script></div><div class="dynamic-content has-loader is-loading hide" data-reactid=".dqp3cyzt34.3.1"></div><div class="has-loader is-loading" data-reactid=".dqp3cyzt34.3.2"></div></div></div></section><a name="nyse-arca-options" title="NYSE Arca Options"></a><section id="content-1500014242"><div class="" id="nyse-arca-options" data-reactid=".20cb2g9y0hs" data-react-checksum="942202080"><div class="hide" data-reactid=".20cb2g9y0hs.0"></div><h3 class="collapsible-section-header" data-reactid=".20cb2g9y0hs.1">NYSE Arca Options</h3><div class="collapsible-section-collapsed-content" data-reactid=".20cb2g9y0hs.2"></div><div class="collapsible-section-expanded-content" data-reactid=".20cb2g9y0hs.3"><div class="" data-reactid=".20cb2g9y0hs.3.0"><div class="cms-left tall"><div id="content-1500042529"></div><h2 class="secondary-header">Trading Calendar</h2><p><ul class="link-list"><li><a href="http://www.theocc.com/about/publications/expiration-calendar.jsp" target="_blank">View the Options Clearing Corporation Expiration Calendar</a></li><li><a href="/markets/hours-calendars#holidays">View Holidays and Holiday Hours</a></li></ul></p></div><script>
+(function() {
+  window.ICE = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    var promise = $.ajax({
+      url      : '/publicdocs/data/nyse/quicklinks.json',
+      dataType : 'json',
+      cache    : false,
+      success  : function(json){
+        window.ICE.data['quicklinks'] = json;
+      }
+    });
+    window.ICE.promises.push(promise);
+  });
+})();
+</script><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-table-with-paragraph_1.0.1'] = '//static.theice.com/cms-table-with-paragraph/1.0.1/table-with-paragraph-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-table-with-paragraph_1.0.1'], function($, Component) {
+      var json = {"header":"Trading Hours","topParagraph":"","table":"{\"head\":[],\"body\":[{\"cells\":[{\"content\":\"Equity Options\"},{\"content\":\"9:30 a.m. ET - 4:00 p.m. ET\"}],\"index\":0},{\"cells\":[{\"content\":\"ETF Options\"},{\"content\":\"9:30 a.m. ET - 4:00 p.m. ET\"}],\"index\":1},{\"cells\":[{\"content\":\"ETF Exceptions:<br>DBA, DBB, DBC, DBO, DBS, DIA, EEM, EFA, IWM, IWN, IWO, IWV, KBE, KRE, MDY, MOO, OEF, QQQ, SLX,<br>SPY, SVXY, UNG, UUP, UVXY, VIXY, XHB, XLB, XLE, XLF, XLI, XLK, XLP, XLU, XLV, XLY, XME, XRT\"},{\"content\":\"9:30 a.m. ET - 4:15 p.m. ET\"}],\"index\":2},{\"cells\":[{\"content\":\"Index Options\"},{\"content\":\"9:30 a.m. ET - 4:00 p.m. ET\"}],\"index\":3},{\"cells\":[{\"content\":\"Index Exceptions:<br>MNX, NDX, RUT\"},{\"content\":\"9:30 a.m. ET - 4:15 p.m. ET\"}],\"index\":4},{\"cells\":[{\"content\":\"ETN Options:<br>AMJ, GAZ, INP, JJC, MLPN, OIL, VXX, VXZ,\"},{\"content\":\"9:30 a.m. ET - 4:15 p.m. ET\"}],\"index\":5}],\"foot\":[]}","bottomParagraph":"","elementId":"content-1500042529"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-text_1.0.1'] = '//static.theice.com/cms-text/1.0.1/text-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-text_1.0.1'], function($, Component) {
+      var json = {"sections":[{"header":"Trading Calendar","text":"<ul class=\"link-list\"><li><a href=\"http://www.theocc.com/about/publications/expiration-calendar.jsp\" target=\"_blank\">View the Options Clearing Corporation Expiration Calendar</a></li><li><a href=\"/markets/hours-calendars#holidays\">View Holidays and Holiday Hours</a></li></ul>"}],"elementId":"content-1500042528"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script></div><div class="dynamic-content has-loader is-loading hide" data-reactid=".20cb2g9y0hs.3.1"></div><div class="has-loader is-loading" data-reactid=".20cb2g9y0hs.3.2"></div></div></div></section><a name="bonds" title="NYSE Bonds"></a><section id="content-1500042493"><div class="" id="bonds" data-reactid=".2gids5pz7y8" data-react-checksum="269674614"><div class="hide" data-reactid=".2gids5pz7y8.0"></div><h3 class="collapsible-section-header" data-reactid=".2gids5pz7y8.1">NYSE Bonds</h3><div class="collapsible-section-collapsed-content" data-reactid=".2gids5pz7y8.2"></div><div class="collapsible-section-expanded-content" data-reactid=".2gids5pz7y8.3"><div class="" data-reactid=".2gids5pz7y8.3.0"><div class="cms-left tall"><h2 class="secondary-header">Trading Hours</h2><p><ul class="list"><li>Early Trading 4:00 a.m. ET ? 8:00 a.m. ET</li>
+<li>Core Trading 8:00 a.m. ET ? 5:00 p.m. ET</li>
+<li>Late Trading 5:00 p.m. ET ? 8:00 p.m. ET</li></ul></p><h2 class="secondary-header">Bond Auctions</h2><p></p><p>The NYSE conducts two daily bond auctions ? an Opening Bond Auction at 4:00 a.m. ET and a Core Bond Auction at 8:00 a.m. ET. Orders not executed in either auction become eligible for continuous trading immediately after the auction.</p><p></p><p><ul class="link-list"><li><a href="/markets/hours-calendars#holidays">View Holidays and Holiday Hours</a></li></ul></p></div><script>
+(function() {
+  window.ICE = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    var promise = $.ajax({
+      url      : '/publicdocs/data/nyse/quicklinks.json',
+      dataType : 'json',
+      cache    : false,
+      success  : function(json){
+        window.ICE.data['quicklinks'] = json;
+      }
+    });
+    window.ICE.promises.push(promise);
+  });
+})();
+</script><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-text_1.0.1'] = '//static.theice.com/cms-text/1.0.1/text-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-text_1.0.1'], function($, Component) {
+      var json = {"sections":[{"header":"Trading Hours","text":"<ul class=\"list\"><li>Early Trading 4:00 a.m. ET &mdash; 8:00 a.m. ET</li>\r\n<li>Core Trading 8:00 a.m. ET &mdash; 5:00 p.m. ET</li>\r\n<li>Late Trading 5:00 p.m. ET &mdash; 8:00 p.m. ET</li></ul>"},{"header":"Bond Auctions","text":"<p>The NYSE conducts two daily bond auctions &ndash; an Opening Bond Auction at 4:00 a.m. ET and a Core Bond Auction at 8:00 a.m. ET. Orders not executed in either auction become eligible for continuous trading immediately after the auction.</p>"},{"text":"<ul class=\"link-list\"><li><a href=\"/markets/hours-calendars#holidays\">View Holidays and Holiday Hours</a></li></ul>"}],"elementId":"content-1500042536"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script></div><div class="dynamic-content has-loader is-loading hide" data-reactid=".2gids5pz7y8.3.1"></div><div class="has-loader is-loading" data-reactid=".2gids5pz7y8.3.2"></div></div></div></section></div></div><div class="true-grid-2 true-grid-offset-1"><div id="content-1500014219"></div></div></div></div></div></div><div><div id="content-1500054185"></div></div><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-notification-alert_0.0.6'] = '//static.theice.com/cms-notification-alert/0.0.6/notification-alert-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-notification-alert_0.0.6'], function($, Component) {
+      var json = {"appKey":"alert","pageURL":"/market-status/history","isUnderNavbar":"false","elementId":"content-1500054185"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script><footer class="footer"><div><div id="content-1500060415">      <ul class="list-inline-span">
+        <li><a href="http://www.intercontinentalexchange.com/about">About NYSE</a></li>
+        <li><a href="http://ir.theice.com" target="_blank">Investors & Media</a></li>
+<li><a href="/subscriptions">Subscriptions</a></li>
+        <li><a href="http://www.intercontinentalexchange.com/careers">Careers</a></li>
+        <li><a href="/contact">Contact Us</a></li>
+        <li><a href="/china">&#32445;&#32422;&#35777;&#21048;&#20132;&#26131;&#25152;</a></li>
+        <li><a href="https://www.intercontinentalexchange.com/terms-of-use">Terms</a></li>
+        <li><a href="https://www.intercontinentalexchange.com/privacy-policy">Privacy</a></li>
+        <li><a href="https://www.intercontinentalexchange.com/cookies">Cookies</a></li>
+      <li><a href="https://www.intercontinentalexchange.com/safe-harbor-privacy-statement">US-EU SH Statement</a></li>
+</ul>
+      <hr class="footer-rule">
+      <div class="split">
+        <div class="split-left">
+          <ul class="list-inline-separated">
+            <li><a href="https://www.theice.com" target="_blank">ICE</a></li>
+            <li>NYSE</li>
+            <li><a href="https://www.intercontinentalexchange.com" target="_blank">Intercontinental Exchange</a></li>
+          </ul>
+        </div>
+        <div class="split-right">
+          <p class="social-buttons"><a href="https://twitter.com/nyse"><i class="sprite-twitter-sm">Twitter</i></a><span class="copyright disclaimer">&copy; 2015 Intercontinental Exchange, Inc.
+<img src="/publicdocs/cmsdata/icegroup/images/ice_listed_nyse.png" class="footer-icon" width="32" height="38"></span></p>
+        </div>
+      </div></div></div></footer><div><div id="content-1500052998"><form class="typeahead is-empty typeahead-search-fullscreen typeahead-search" data-reactid=".b9puafbabk" data-react-checksum="-25955352"><div class="typeahead-mask" data-reactid=".b9puafbabk.0"></div><div class="typeahead-input" data-reactid=".b9puafbabk.1"><input type="search" class="typeahead-field" value="" placeholder="Search" data-reactid=".b9puafbabk.1.0"><a href="#" class="typeahead-button" tabindex="-1" data-reactid=".b9puafbabk.1.2"></a></div><div class="typeahead-drop" data-reactid=".b9puafbabk.2"><div class="typeahead-results" data-reactid=".b9puafbabk.2.0"><ul class="suggestions" data-reactid=".b9puafbabk.2.0.0"></ul></div><span class="typeahead-help" data-reactid=".b9puafbabk.2.1">Press ESC to cancel</span></div></form></div></div><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-search_2.0.2'] = '//static.theice.com/cms-search/2.0.2/search-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-search_2.0.2'], function($, Component) {
+      var json = {"frontend":"nyse_frontend_html","xslt":"nyse_frontend_html","collections":["IntercontinentalExchange","NYSE","instruments","theICE","theICEProductGuide","theICEReports"],"classes":"typeahead-search-fullscreen","query":"","placeholder":"Search","minLength":"1","launcher":"header-search-button","mask":"on","emptyOnBlur":"on","elementId":"content-1500006130"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-search_2.0.2'] = '//static.theice.com/cms-search/2.0.2/search-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-search_2.0.2'], function($, Component) {
+      var json = {"frontend":"nyse_frontend_html","xslt":"nyse_frontend_html","collections":["IntercontinentalExchange","NYSE","instruments","theICE","theICEProductGuide","theICEReports"],"classes":"typeahead-search-fullscreen","query":"","placeholder":"Search","minLength":"1","launcher":"header-search-button","mask":"on","emptyOnBlur":"on","elementId":"content-1500052998"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-navdrawer-nyse_1.0.7'] = '//static.theice.com/cms-navdrawer-nyse/1.0.7/navdrawer-nyse-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-navdrawer-nyse_1.0.7'], function($, Component) {
+      var json = { "elementId" : "content-7e65c17f-e1ac-4b49-87ee-465e17a12211" };
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-page-header_2.1.2'] = '//static.theice.com/cms-page-header/2.1.2/page-header-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-page-header_2.1.2'], function($, Component) {
+      var json = {"header":"Holidays and Trading Hours","parentHeader":"Markets","elementId":"content-1500014218"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-partial_1.1.2'] = '//static.theice.com/cms-partial/1.1.2/partial-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-partial_1.1.2'], function($, Component) {
+      var json = {"partialPageName":"Side Nav Markets","partialPageURL":"/side-nav/markets","elementId":"content-1500014219"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-collapsible-section_1.1.1'] = '//static.theice.com/cms-collapsible-section/1.1.1/collapsible-section-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-collapsible-section_1.1.1'], function($, Component) {
+      var json = {"hash":"holidays","header":"Holidays - All Markets","collapsedSectionText":"<p>All NYSE markets observe U.S. holidays as listed here. Expand the view to see the holidays for 2015 and 2016.</p>\r\n\r\n<p>Please note that although NYSE Arca Equities follows the same holiday schedule as the NYSE, on days when the NYSE closes early, NYSE Arca Equities hours may vary due to its extended trading day. Review the NYSE Arca Equities section below for more details.<p/>","expandedSectionText":"<ul class=\"link-list\"><li><a href=\"http://ir.theice.com/~/media/Files/I/Ice-IR/supplemental-volume-info/volume-reporting-tools/trading-days-2015-v2.pdf\" target=\"_blank\">Trading Days: 2015 / 2016</a></li></ul>\r\n\r\n<table class=\"table table-data\">\r\n          <thead>\r\n            <tr>\r\n              <td>Holiday</td>\r\n              <td>2015</td>\r\n              <td>2016</td>\r\n            </tr></thead>\r\n            <tr>\r\n              <td>New Years Day</td>\r\n              <td>January 1</td>\r\n              <td>January 1</td>\r\n            </tr>\r\n            <tr>\r\n              <td>Martin Luther King, Jr. Day</td>\r\n              <td>January 19</td>\r\n              <td>January 18</td>\r\n            </tr>\r\n            <tr>\r\n              <td>Washington's Birthday*</td>\r\n              <td>February 16</td>\r\n              <td>February 15</td>\r\n            </tr>\r\n            <tr>\r\n              <td>Good Friday</td>\r\n              <td>April 3</td>\r\n              <td>March 25</td>\r\n            </tr>\r\n            <tr>\r\n              <td>Memorial Day</td>\r\n              <td>May 25</td>\r\n              <td>May 30</td>\r\n            </tr>\r\n            <tr>\r\n              <td>Independence Day</td>\r\n              <td>July 4 (Observed July 3)</td>\r\n              <td>July 4</td>\r\n            </tr>\r\n            <tr>\r\n              <td>Labor Day</td>\r\n              <td>September 7</td>\r\n              <td>September 5</td>\r\n            </tr>\r\n            <tr>\r\n              <td>Thanksgiving Day</td>\r\n              <td>November 26**</td>\r\n              <td>November 24**</td>\r\n            </tr>\r\n            <tr>\r\n              <td>Christmas</td>\r\n              <td>December 25***</td>\r\n              <td>December 25 (Observed December 26)***</td>\r\n            </tr>\r\n          </tbody>\r\n          <tfoot>\r\n          </tfoot>\r\n        </table>\r\n\r\n<p><strong>*</strong> Washington's Birthday was first declared a federal holiday by an 1879 act of Congress. The Monday Holiday Law, enacted in 1968, shifted the date of the commemoration of Washington's Birthday from February 22 to the third Monday in February, but neither that law nor any subsequent law changed the name of the holiday from Washington's Birthday to President's Day. Although the third Monday in February has become popularly known as President's Day, the NYSE's designation of Washington's Birthday as an Exchange holiday (Rule 51) follows the form of the federal holiday outlined above (section 6103(a) of title 5 of the United States Code).</p>\r\n<p><strong>**</strong> Each market will close early at 1:00 p.m. on Friday, November 27, 2015 and Friday, November 25, 2016 (the day after Thanksgiving). Crossing Session orders will be accepted beginning at 1:00 p.m. for continuous executions until 1:30 p.m. on these dates.</p>\r\n    <p><strong>***</strong> Each market will close early at 1:00 p.m. on Thursday, December 24, 2015. Crossing Session orders will be accepted beginning at 1:00 p.m. for continuous executions until 1:30 p.m. on this date.</p>\r\n","ajaxUrl":"","partialPageName":"","partialPageURL":"","elementId":"content-1500054317"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-collapsible-section_1.1.1'] = '//static.theice.com/cms-collapsible-section/1.1.1/collapsible-section-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-collapsible-section_1.1.1'], function($, Component) {
+      var json = {"hash":"nyse","header":"NYSE","collapsedSectionText":"","expandedSectionText":"","ajaxUrl":"","partialPageName":"Trading Calendar - NYSE","partialPageURL":"/markets/nyse/trading-calendar","elementId":"content-1500014229"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-collapsible-section_1.1.1'] = '//static.theice.com/cms-collapsible-section/1.1.1/collapsible-section-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-collapsible-section_1.1.1'], function($, Component) {
+      var json = {"hash":"nyse-arca","header":"NYSE Arca Equities ","collapsedSectionText":"","expandedSectionText":"","ajaxUrl":"","partialPageName":"Trading Calendar","partialPageURL":"/markets/nyse-arca/trading-calendar","elementId":"content-1500036340"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-collapsible-section_1.1.1'] = '//static.theice.com/cms-collapsible-section/1.1.1/collapsible-section-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-collapsible-section_1.1.1'], function($, Component) {
+      var json = {"hash":"nyse-mkt","header":"NYSE MKT","collapsedSectionText":"","expandedSectionText":"","ajaxUrl":"","partialPageName":"Trading Calendar - NYSE","partialPageURL":"/markets/nyse/trading-calendar","elementId":"content-1500014231"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-collapsible-section_1.1.1'] = '//static.theice.com/cms-collapsible-section/1.1.1/collapsible-section-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-collapsible-section_1.1.1'], function($, Component) {
+      var json = {"hash":"nyse-amex-options","header":"NYSE Amex Options","collapsedSectionText":"","expandedSectionText":"","ajaxUrl":"","partialPageName":"Trading Calendar and Hours","partialPageURL":"/markets/amex-options/trading-calendar","elementId":"content-1500014240"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-collapsible-section_1.1.1'] = '//static.theice.com/cms-collapsible-section/1.1.1/collapsible-section-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-collapsible-section_1.1.1'], function($, Component) {
+      var json = {"hash":"nyse-arca-options","header":"NYSE Arca Options","collapsedSectionText":"","expandedSectionText":"","ajaxUrl":"","partialPageName":"Trading Calendar","partialPageURL":"/markets/arca-options/trading-calendar","elementId":"content-1500014242"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    paths = {};
+    paths['cms-collapsible-section_1.1.1'] = '//static.theice.com/cms-collapsible-section/1.1.1/collapsible-section-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-collapsible-section_1.1.1'], function($, Component) {
+      var json = {"hash":"bonds","header":"NYSE Bonds","collapsedSectionText":"","expandedSectionText":"","ajaxUrl":"","partialPageName":"Trading Calendar","partialPageURL":"/markets/bonds/trading-calendar","elementId":"content-1500042493"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script><div><div id="content-1500008936"><script> (function(i,s,o,g,r,a,m){i['GoogleAnalyticsObject']=r;i[r]=i[r]||function(){ (i[r].q=i[r].q||[]).push(arguments)},i[r].l=1*new Date();a=s.createElement(o), m=s.getElementsByTagName(o)[0];a.async=1;a.src=g;m.parentNode.insertBefore(a,m) })(window,document,'script','//www.google-analytics.com/analytics.js','ga'); ga('create', 'UA-50561939-1', 'nyse.com'); ga('send', 'pageview'); </script></div></div><script>
+(function() {
+  var paths;
+  window.ICE  = window.ICE || {};
+  window.ICE.data = window.ICE.data || {};
+  window.ICE.promises = window.ICE.promises || [];
+  window.require(['jquery'], function($) {
+    $.when.apply($, window.ICE.promises).always( function() {    paths = {};
+    paths['cms-raw-html_1.0.1'] = '//static.theice.com/cms-raw-html/1.0.1/raw-html-component.min';
+    window.require.config({
+      paths: paths
+    });
+    window.require(['jquery', 'cms-raw-html_1.0.1'], function($, Component) {
+      var json = {"html":"<script> (function(i,s,o,g,r,a,m){i['GoogleAnalyticsObject']=r;i[r]=i[r]||function(){ (i[r].q=i[r].q||[]).push(arguments)},i[r].l=1*new Date();a=s.createElement(o), m=s.getElementsByTagName(o)[0];a.async=1;a.src=g;m.parentNode.insertBefore(a,m) })(window,document,'script','//www.google-analytics.com/analytics.js','ga'); ga('create', 'UA-50561939-1', 'nyse.com'); ga('send', 'pageview'); <\\/script>","elementId":"content-1500008936"};
+      if($('#' + json.elementId)[0]) {
+        new Component(json);
+      }
+    });    });
+  });
+})();
+</script></body></html>
