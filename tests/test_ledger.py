@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from ledger.calendar import nyse_sessions  # noqa: E402
 from ledger.ledger import (  # noqa: E402
     HORIZONS, Forecast, LedgerError, connect, chain_head, horizon_h, insert_forecast,
     record_outcome, record_void, score, settle_and_score,
@@ -48,7 +49,10 @@ def add_calendar(conn, days):
 
 
 def seed(conn, n=40, start=START, closes=None):
-    days = business_days(n, start)
+    # 用 DERIVED NYSE 日历播种（与结算侧 expected_sessions 同源），假日不产生观测。
+    import datetime as dt
+    end = (dt.date.fromisoformat(start) + dt.timedelta(days=4 * n + 30)).isoformat()
+    days = nyse_sessions(ASSET, start, end)[:n]
     for i, d in enumerate(days):
         px = (closes[i] if closes else 100.0 + (i % 5))
         conn.execute(
@@ -76,6 +80,24 @@ def fc(days, idx: int = 10, horizon="H_CLOSE_1", family="DAILY_PRE", model="m1",
         model_hash="mh", protocol_hash="ph", input_hash="ih",
         revision_of=revision_of, revision_reason=reason, is_production=is_production,
     )
+
+
+# ---------------- NYSE DERIVED 日历锚点 ----------------
+def test_nyse_sessions_anchor_holidays():
+    """README 锚点：2026-01-01、2026-07-03、2027-07-05、2027-12-24 休市；01-02、07-06 开市。"""
+    sessions = set(nyse_sessions(ASSET, "2026-01-01", "2028-12-31"))
+    for d in ("2026-01-01", "2026-07-03", "2027-07-05", "2027-12-24"):
+        assert d not in sessions, f"{d} 应为休市日"
+    for d in ("2026-01-02", "2026-07-06"):
+        assert d in sessions, f"{d} 应为交易日"
+
+
+def test_nyse_sessions_out_of_range_rejected():
+    """表外年份禁止外推（快照只覆盖 2026–2028）。"""
+    with pytest.raises(LedgerError, match="calendar out of range"):
+        nyse_sessions(ASSET, "2029-01-01", "2029-12-31")
+    with pytest.raises(LedgerError, match="calendar out of range"):
+        nyse_sessions(ASSET, "2025-12-30", "2026-01-05")
 
 
 # ---------------- horizon registry（计划 §1） ----------------
@@ -326,8 +348,36 @@ def test_t7_orphan_is_distinguishable_from_pending(conn):
     conn2.execute("DELETE FROM daily_observation WHERE asset_id=? AND session_date=?", (ASSET, d2[13]))
     conn2.commit()
     rep2 = settle_and_score(conn2)
-    assert (rep2["orphan"], rep2["pending"]) == (0, 1)
-    assert rep2["calendar_coverage"][ASSET] == "NONE"   # 缺口不可见必须明说
+    # 无官方日历，但观测年份在 NYSE 假日表内 → DERIVED：缺口仍可见，且 VOID 必须标注推导来源
+    assert (rep2["orphan"], rep2["pending"]) == (1, 0)
+    assert rep2["calendar_coverage"][ASSET] == "DERIVED"
+    detail = conn2.execute("SELECT detail FROM void_ledger").fetchone()[0]
+    assert "derived=true" in detail
+
+
+def test_t7_out_of_range_calendar_is_pending_not_orphan(conn):
+    """观测年份越界（2029）→ coverage NONE：缺口不可见，结算判 pending 而非 orphan。"""
+    for d in ("2029-01-04", "2029-01-05", "2029-01-08"):
+        conn.execute(
+            "INSERT INTO daily_observation VALUES (?,?,?,?,?,?,?,?)",
+            (ASSET, d, 100.0, 100.0, 100.0, 100.0, f"snap-{d}", f"{d}T21:00:00+00:00"),
+        )
+    conn.commit()
+    insert_forecast(conn, Forecast(
+        asset_id=ASSET, layer="MACRO", horizon_id="H_CLOSE_1", target_date="2029-01-08",
+        batch_id="B-2029-01-05", forecast_family="DAILY_PRE", model_id="m1",
+        issued_at="2029-01-05T07:00:00-05:00",
+        p_up=0.55, quantiles=(-0.02, -0.01, 0.0, 0.01, 0.02),
+        model_hash="mh", protocol_hash="ph", input_hash="ih",
+    ))
+    # 制造缺口：目标日观测缺失
+    conn.execute(
+        "DELETE FROM daily_observation WHERE asset_id=? AND session_date='2029-01-08'", (ASSET,)
+    )
+    conn.commit()
+    rep = settle_and_score(conn)
+    assert rep["calendar_coverage"][ASSET] == "NONE"
+    assert (rep["orphan"], rep["pending"]) == (0, 1)
 
 
 # ---------------- 额外：链头与不可变 ----------------

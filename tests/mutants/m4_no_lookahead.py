@@ -1,7 +1,7 @@
-"""Ledger v0.1 —— 冻结依据 docs/plans/2026-12-13-multihorizon-ledger.md。
+"""Ledger v0.2 —— 冻结依据 docs/plans/2026-12-13-multihorizon-ledger.md。
 
 所有约束都是「拒绝写入」型：不合规的状态进不了库，而不是事后报告里提醒。
-时区一律 America/New_York：发布截止 07:25 ET，事件族 08:35 ET。
+时区一律 America/New_York：DAILY_PRE 截止 07:25 ET；EVENT_POST 窗口 [08:30, 08:35] ET（闭区间）。
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -21,10 +21,22 @@ CUTOFF_EVENT = time(8, 35)
 CUTOFF_EVENT_RELEASE = time(8, 30)
 FAMILIES = ("DAILY_PRE", "EVENT_POST")
 
-# 计划 §1：只有这两档进入非重叠显著性检验；其余只能是描述统计。
-TESTABLE_HORIZONS = {"H_CLOSE_1": 1, "H_CLOSE_5": 5}
-DESCRIPTIVE_HORIZONS = {"H_CLOSE_21": 21}
-UNTESTABLE_HORIZONS = {"H_CLOSE_63": 63, "H_CLOSE_252": 252, "H_CLOSE_10": 10}
+@dataclass(frozen=True)
+class Horizon:
+    h_days: int
+    tier: str  # PRIMARY=非重叠显著性检验 / DESCRIPTIVE=仅描述统计 / UNTESTABLE=不可检验
+
+
+# 计划 §1 单一 registry：PRIMARY 进显著性检验；H_CLOSE_10/21 仅描述统计
+# （权威裁决：H_CLOSE_10 归 DESCRIPTIVE）；H_CLOSE_63/252 不可检验。
+HORIZONS: dict[str, Horizon] = {
+    "H_CLOSE_1": Horizon(1, "PRIMARY"),
+    "H_CLOSE_5": Horizon(5, "PRIMARY"),
+    "H_CLOSE_10": Horizon(10, "DESCRIPTIVE"),
+    "H_CLOSE_21": Horizon(21, "DESCRIPTIVE"),
+    "H_CLOSE_63": Horizon(63, "UNTESTABLE"),
+    "H_CLOSE_252": Horizon(252, "UNTESTABLE"),
+}
 
 
 class LedgerError(Exception):
@@ -104,6 +116,7 @@ class Forecast:
     input_hash: str
     revision_of: str | None = None
     revision_reason: str | None = None
+    is_production: int = 1  # 1=正式评分；0=影子（不进正式评分，除非显式 include_shadow=True）
 
     @property
     def target_key(self) -> str:
@@ -123,6 +136,7 @@ class Forecast:
                 "input_hash": self.input_hash,
                 "revision_of": self.revision_of,
                 "revision_reason": self.revision_reason,
+                "is_production": self.is_production,
             }
         )
 
@@ -136,11 +150,10 @@ def _deadline(family: str, issued: datetime) -> time:
 
 
 def horizon_h(horizon_id: str) -> int:
-    h = TESTABLE_HORIZONS.get(horizon_id) or DESCRIPTIVE_HORIZONS.get(horizon_id) or \
-        UNTESTABLE_HORIZONS.get(horizon_id)
-    if h is None:
+    hz = HORIZONS.get(horizon_id)
+    if hz is None:
         raise LedgerError(f"unknown horizon {horizon_id}")
-    return h
+    return hz.h_days
 
 
 def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
@@ -150,11 +163,11 @@ def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
 
     issued = parse_et(f.issued_at)
     # 规则：发布截止。EVENT_POST 允许 08:30 发布后（08:35），DAILY_PRE 必须 07:25 前。
-    # 两族各自的发布窗口（计划 §4）：DAILY_PRE 在 07:25 前，EVENT_POST 在 [08:30, 08:35)。
+    # 两族各自的发布窗口（计划 §4）：DAILY_PRE < 07:25；EVENT_POST 闭区间 [08:30, 08:35]（v0 仅 08:30 ET 事件）。
     if f.forecast_family == "EVENT_POST":
-        if not (CUTOFF_EVENT_RELEASE <= issued.time() < CUTOFF_EVENT):
+        if not (CUTOFF_EVENT_RELEASE <= issued.time() <= CUTOFF_EVENT):
             raise LedgerError(
-                f"EVENT_POST must be issued in [08:30, 08:35) ET, got {f.issued_at}"
+                f"EVENT_POST must be issued in [08:30, 08:35] ET, got {f.issued_at}"
             )
     elif issued.time() >= CUTOFF_DAILY:
         raise LedgerError(f"DAILY_PRE must be issued before 07:25 ET, got {f.issued_at}")
@@ -167,7 +180,6 @@ def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
         "SELECT 1 FROM daily_observation WHERE asset_id=?", (f.asset_id,)
     ).fetchone() is None:
         raise LedgerError("no observation at or before issue date: input cannot be verified")
-    pass
 
     head, seq = chain_head(conn)
     fid = f.forecast_id()
@@ -182,13 +194,14 @@ def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
             conn,
             """INSERT INTO forecast_ledger(forecast_id, asset_id, layer, horizon_id, target_key,
                  target_date, batch_id, forecast_family, model_id, revision_of, revision_reason,
-                 issued_at, p_up, q10, q25, q50, q75, q90, model_hash, protocol_hash, input_hash,
-                 forecast_hash, prev_hash)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 is_production, issued_at, p_up, q10, q25, q50, q75, q90, model_hash,
+                 protocol_hash, input_hash, forecast_hash, prev_hash)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 fid, f.asset_id, f.layer, f.horizon_id, f.target_key, f.target_date, f.batch_id,
-                f.forecast_family, f.model_id, f.revision_of, f.revision_reason, f.issued_at,
-                f.p_up, *f.quantiles, f.model_hash, f.protocol_hash, f.input_hash, fhash, head,
+                f.forecast_family, f.model_id, f.revision_of, f.revision_reason, f.is_production,
+                f.issued_at, f.p_up, *f.quantiles, f.model_hash, f.protocol_hash, f.input_hash,
+                fhash, head,
             ),
         )
         # revision_of 必须指向同一 target_key + 同一 family（滚动预测不可冒充修正）
@@ -269,20 +282,28 @@ def record_outcome(conn: sqlite3.Connection, asset_id: str, horizon_id: str, tar
 def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: int) -> list[str]:
     """after 之后的前 h 个真实交易日。
 
-    来源优先级：session_calendar（官方日历，缺失即数据缺口）> 已落库序列（只能证明"库里有"）。
-    只有日历可用时才能把"缺一天"与"当天休市"区分开；日历缺失时按已落库序列，缺口不可见并如实标注。
+    来源优先级：session_calendar（OFFICIAL）> NYSE 假日表推导（DERIVED，src/ledger/calendar.py）
+    > 已落库序列（只能证明"库里有"，缺口不可见）。
+    只有前两级可用时才能把"缺一天"与"当天休市"区分开；最后一级缺口不可见，由
+    calendar_coverage 如实标注（此时结算只判 pending，不判 orphan）。
     """
-    has_cal = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_calendar'"
-    ).fetchone()
-    if has_cal:
-        rows = conn.execute(
-            "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date > ?"
-            " ORDER BY session_date ASC LIMIT ?",
-            (asset_id, after, h),
-        ).fetchall()
-        if len(rows) == h:
-            return [r[0] for r in rows]
+    rows = conn.execute(
+        "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date > ?"
+        " ORDER BY session_date ASC LIMIT ?",
+        (asset_id, after, h),
+    ).fetchall()
+    if len(rows) == h:
+        return [r[0] for r in rows]
+    # DERIVED：官方快照假日表（2026–2028）。表外年份抛 LedgerError → 降级为已落库序列。
+    try:
+        from ledger.calendar import nyse_sessions
+        start = (date.fromisoformat(after) + timedelta(days=1)).isoformat()
+        end = (date.fromisoformat(after) + timedelta(days=4 * h + 30)).isoformat()
+        derived = nyse_sessions(asset_id, start, end)
+        if len(derived) >= h:
+            return derived[:h]
+    except LedgerError:
+        pass
     rows = conn.execute(
         "SELECT session_date FROM daily_observation WHERE asset_id=? AND session_date > ?"
         " ORDER BY session_date ASC LIMIT ?",
@@ -291,8 +312,13 @@ def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: in
     return [r[0] for r in rows]
 
 
-def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | None = None) -> dict:
-    """按预测族评分。EVENT_POST 与 DAILY_PRE 永不合并（计划 §3）。"""
+def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | None = None,
+          include_shadow: bool = False) -> dict:
+    """按预测族评分。EVENT_POST 与 DAILY_PRE 永不合并（计划 §3）。
+
+    默认只统计正式预测（is_production=1）；影子模型必须显式 include_shadow=True 才参与，
+    防止影子模型污染正式评分分母。
+    """
     if family not in FAMILIES:
         raise LedgerError(f"unknown family {family}")
     sql = (
@@ -301,6 +327,8 @@ def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | N
         "WHERE f.forecast_family = ?"
     )
     params: list = [family]
+    if not include_shadow:
+        sql += " AND f.is_production = 1"
     if model_id:
         sql += " AND f.model_id = ?"
         params.append(model_id)
@@ -323,13 +351,19 @@ def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | N
 
 
 def calendar_coverage(conn: sqlite3.Connection, asset_id: str) -> str:
-    has_cal = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_calendar'"
-    ).fetchone()
-    if not has_cal:
-        return "NONE"
+    """OFFICIAL=session_calendar 有该资产数据；DERIVED=无官方数据但可由 NYSE 假日表推导；
+    NONE=无数据且年份越界（或无任何观测）——此时缺口不可见，结算只判 pending。"""
     n = conn.execute("SELECT COUNT(*) FROM session_calendar WHERE asset_id=?", (asset_id,)).fetchone()[0]
-    return "OFFICIAL" if n else "NONE"
+    if n:
+        return "OFFICIAL"
+    from ledger.calendar import NYSE_HOLIDAYS
+    years = {row[0] for row in conn.execute(
+        "SELECT DISTINCT substr(session_date, 1, 4) FROM daily_observation WHERE asset_id=?",
+        (asset_id,),
+    )}
+    if years and all(int(y) in NYSE_HOLIDAYS for y in years):  # substr() 返回字符串，表键为 int
+        return "DERIVED"
+    return "NONE"
 
 
 def settle_and_score(conn: sqlite3.Connection) -> dict:
@@ -337,8 +371,9 @@ def settle_and_score(conn: sqlite3.Connection) -> dict:
 
     每个 forecast 恰好落入以下互斥分支之一，全部计数：
       settled / void / orphan / pending
-    - orphan = 官方日历证明"应有交易日"，但数据缺 → 真数据缺口，立即 VOID(DATA_GAP)
-    - pending = 日历不可用且库内序列不足，或 h 未走完 → 未到期，不能判缺口
+    - orphan = 日历（OFFICIAL 或 DERIVED）证明"应有交易日"，但数据缺 → 真数据缺口，
+      立即 VOID(DATA_GAP)；DERIVED 下 VOID 的 detail 必须标注 derived=true。
+    - pending = 日历 NONE（缺口不可见）或 h 未走完（第 h 个预期交易日尚无观测）→ 不能判缺口。
     """
     counts = {"settled": 0, "void": 0, "orphan": 0, "pending": 0}
     for fid, asset_id, hid, tkey, tdate in conn.execute(
@@ -354,22 +389,30 @@ def settle_and_score(conn: sqlite3.Connection) -> dict:
             (asset_id, tdate),
         ).fetchone()[0]
         h = horizon_h(hid)
-        if base is None:
+        if base is None or cov == "NONE":
             counts["pending"] += 1
             continue
-        due = expected_sessions(conn, asset_id, base, h) if cov == "OFFICIAL" else None
+        due = expected_sessions(conn, asset_id, base, h)
         if due is not None and len(due) == h:
+            # 到期判据：第 h 个预期交易日已有落库观测，否则 horizon 未走完。
+            if conn.execute(
+                "SELECT 1 FROM daily_observation WHERE asset_id=? AND session_date=?",
+                (asset_id, due[-1]),
+            ).fetchone() is None:
+                counts["pending"] += 1
+                continue
             try:
                 record_outcome(conn, asset_id, hid, tdate, datetime.now(ET).isoformat())
                 counts["settled"] += 1
             except LedgerError as exc:
                 if str(exc).startswith("VOID_NOT_SETTLED"):
-                    record_void(conn, tkey, "DATA_GAP", str(exc))
+                    detail = str(exc) + ("; derived=true" if cov == "DERIVED" else "")
+                    record_void(conn, tkey, "DATA_GAP", detail)
                     counts["orphan"] += 1
                 else:
                     raise
             continue
-        # 日历不可用：只能看库里序列。缺数据的判断交给上游，这里如实标 pending。
+        # 日历不足 h 个预期会话：只能看库里序列，缺数据的判断交给上游，如实标 pending。
         counts["pending"] += 1
     return {**counts, "calendar_coverage": {a: calendar_coverage(conn, a) for (a,) in
             conn.execute("SELECT DISTINCT asset_id FROM forecast_ledger")},

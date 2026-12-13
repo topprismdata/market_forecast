@@ -9,7 +9,7 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -286,20 +286,28 @@ def record_outcome(conn: sqlite3.Connection, asset_id: str, horizon_id: str, tar
 def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: int) -> list[str]:
     """after 之后的前 h 个真实交易日。
 
-    来源优先级：session_calendar（官方日历，缺失即数据缺口）> 已落库序列（只能证明"库里有"）。
-    只有日历可用时才能把"缺一天"与"当天休市"区分开；日历缺失时按已落库序列，缺口不可见并如实标注。
+    来源优先级：session_calendar（OFFICIAL）> NYSE 假日表推导（DERIVED，src/ledger/calendar.py）
+    > 已落库序列（只能证明"库里有"，缺口不可见）。
+    只有前两级可用时才能把"缺一天"与"当天休市"区分开；最后一级缺口不可见，由
+    calendar_coverage 如实标注（此时结算只判 pending，不判 orphan）。
     """
-    has_cal = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_calendar'"
-    ).fetchone()
-    if has_cal:
-        rows = conn.execute(
-            "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date > ?"
-            " ORDER BY session_date ASC LIMIT ?",
-            (asset_id, after, h),
-        ).fetchall()
-        if len(rows) == h:
-            return [r[0] for r in rows]
+    rows = conn.execute(
+        "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date > ?"
+        " ORDER BY session_date ASC LIMIT ?",
+        (asset_id, after, h),
+    ).fetchall()
+    if len(rows) == h:
+        return [r[0] for r in rows]
+    # DERIVED：官方快照假日表（2026–2028）。表外年份抛 LedgerError → 降级为已落库序列。
+    try:
+        from ledger.calendar import nyse_sessions
+        start = (date.fromisoformat(after) + timedelta(days=1)).isoformat()
+        end = (date.fromisoformat(after) + timedelta(days=4 * h + 30)).isoformat()
+        derived = nyse_sessions(asset_id, start, end)
+        if len(derived) >= h:
+            return derived[:h]
+    except LedgerError:
+        pass
     rows = conn.execute(
         "SELECT session_date FROM daily_observation WHERE asset_id=? AND session_date > ?"
         " ORDER BY session_date ASC LIMIT ?",
@@ -347,13 +355,19 @@ def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | N
 
 
 def calendar_coverage(conn: sqlite3.Connection, asset_id: str) -> str:
-    has_cal = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_calendar'"
-    ).fetchone()
-    if not has_cal:
-        return "NONE"
+    """OFFICIAL=session_calendar 有该资产数据；DERIVED=无官方数据但可由 NYSE 假日表推导；
+    NONE=无数据且年份越界（或无任何观测）——此时缺口不可见，结算只判 pending。"""
     n = conn.execute("SELECT COUNT(*) FROM session_calendar WHERE asset_id=?", (asset_id,)).fetchone()[0]
-    return "OFFICIAL" if n else "NONE"
+    if n:
+        return "OFFICIAL"
+    from ledger.calendar import NYSE_HOLIDAYS
+    years = {row[0] for row in conn.execute(
+        "SELECT DISTINCT substr(session_date, 1, 4) FROM daily_observation WHERE asset_id=?",
+        (asset_id,),
+    )}
+    if years and all(int(y) in NYSE_HOLIDAYS for y in years):  # substr() 返回字符串，表键为 int
+        return "DERIVED"
+    return "NONE"
 
 
 def settle_and_score(conn: sqlite3.Connection) -> dict:
@@ -361,8 +375,9 @@ def settle_and_score(conn: sqlite3.Connection) -> dict:
 
     每个 forecast 恰好落入以下互斥分支之一，全部计数：
       settled / void / orphan / pending
-    - orphan = 官方日历证明"应有交易日"，但数据缺 → 真数据缺口，立即 VOID(DATA_GAP)
-    - pending = 日历不可用且库内序列不足，或 h 未走完 → 未到期，不能判缺口
+    - orphan = 日历（OFFICIAL 或 DERIVED）证明"应有交易日"，但数据缺 → 真数据缺口，
+      立即 VOID(DATA_GAP)；DERIVED 下 VOID 的 detail 必须标注 derived=true。
+    - pending = 日历 NONE（缺口不可见）或 h 未走完（第 h 个预期交易日尚无观测）→ 不能判缺口。
     """
     counts = {"settled": 0, "void": 0, "orphan": 0, "pending": 0}
     for fid, asset_id, hid, tkey, tdate in conn.execute(
@@ -378,22 +393,30 @@ def settle_and_score(conn: sqlite3.Connection) -> dict:
             (asset_id, tdate),
         ).fetchone()[0]
         h = horizon_h(hid)
-        if base is None:
+        if base is None or cov == "NONE":
             counts["pending"] += 1
             continue
-        due = expected_sessions(conn, asset_id, base, h) if cov == "OFFICIAL" else None
+        due = expected_sessions(conn, asset_id, base, h)
         if due is not None and len(due) == h:
+            # 到期判据：第 h 个预期交易日已有落库观测，否则 horizon 未走完。
+            if conn.execute(
+                "SELECT 1 FROM daily_observation WHERE asset_id=? AND session_date=?",
+                (asset_id, due[-1]),
+            ).fetchone() is None:
+                counts["pending"] += 1
+                continue
             try:
                 record_outcome(conn, asset_id, hid, tdate, datetime.now(ET).isoformat())
                 counts["settled"] += 1
             except LedgerError as exc:
                 if str(exc).startswith("VOID_NOT_SETTLED"):
-                    record_void(conn, tkey, "DATA_GAP", str(exc))
+                    detail = str(exc) + ("; derived=true" if cov == "DERIVED" else "")
+                    record_void(conn, tkey, "DATA_GAP", detail)
                     counts["orphan"] += 1
                 else:
                     raise
             continue
-        # 日历不可用：只能看库里序列。缺数据的判断交给上游，这里如实标 pending。
+        # 日历不足 h 个预期会话：只能看库里序列，缺数据的判断交给上游，如实标 pending。
         counts["pending"] += 1
     return {**counts, "calendar_coverage": {a: calendar_coverage(conn, a) for (a,) in
             conn.execute("SELECT DISTINCT asset_id FROM forecast_ledger")},

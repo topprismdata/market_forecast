@@ -11,3 +11,5 @@
 | m4_no_lookahead.py | target_date 必须晚于已知会话 | no_lookahead |
 | m5_mix_families.py | 评分按 family 过滤 | T5 never_mix |
 | m6_no_immutable_trigger.sql | forecast_ledger 禁 UPDATE 触发器 | T2 update rejected |
+| m7_no_production_filter.py | score() 的 is_production=1 过滤（影子模型可污染正式评分） | T1 shadow_does_not_pollute_production_score |
+| m8_stored_seq_only.py | expected_sessions 的 OFFICIAL/DERIVED 日历路径（退回纯已落库序列，缺口不可见） | T7 orphan_is_distinguishable_from_pending（conn2 DERIVED 段）/ T7 partition |
