@@ -1,0 +1,371 @@
+"""Ledger v0.1 —— 冻结依据 docs/plans/2026-12-13-multihorizon-ledger.md。
+
+所有约束都是「拒绝写入」型：不合规的状态进不了库，而不是事后报告里提醒。
+时区一律 America/New_York：发布截止 07:25 ET，事件族 08:35 ET。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ET = ZoneInfo("America/New_York")
+SCHEMA = Path(__file__).with_name("schema.sql")
+
+CUTOFF_DAILY = time(7, 25)
+CUTOFF_EVENT = time(8, 35)
+CUTOFF_EVENT_RELEASE = time(8, 30)
+FAMILIES = ("DAILY_PRE", "EVENT_POST")
+
+# 计划 §1：只有这两档进入非重叠显著性检验；其余只能是描述统计。
+TESTABLE_HORIZONS = {"H_CLOSE_1": 1, "H_CLOSE_5": 5}
+DESCRIPTIVE_HORIZONS = {"H_CLOSE_21": 21}
+UNTESTABLE_HORIZONS = {"H_CLOSE_63": 63, "H_CLOSE_252": 252, "H_CLOSE_10": 10}
+
+
+class LedgerError(Exception):
+    """任何违反冻结规则的写入。"""
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(path))
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(SCHEMA.read_text())
+    return conn
+
+
+def sha256_obj(obj: dict) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def parse_et(ts: str) -> datetime:
+    return datetime.fromisoformat(ts).astimezone(ET)
+
+
+def _guard(conn: sqlite3.Connection, sql: str, params=()) -> None:
+    try:
+        conn.execute(sql, params)
+    except sqlite3.IntegrityError as exc:  # 唯一键、CHECK、FK
+        raise LedgerError(str(exc)) from exc
+    except sqlite3.DatabaseError as exc:  # RAISE(ABORT) 触发器
+        raise LedgerError(str(exc)) from exc
+
+
+def chain_head(conn: sqlite3.Connection) -> tuple[str, int]:
+    row = conn.execute("SELECT head, seq FROM chain_head WHERE name='forecast_ledger'").fetchone()
+    return row[0], row[1]
+
+
+def _target_date(conn: sqlite3.Connection, asset_id: str, target_key: str) -> str:
+    """target_key 的第三段必须是 target_date；并交叉校验 horizon 与交易日历。"""
+    parts = target_key.split("|")
+    if len(parts) != 3:
+        raise LedgerError(f"target_key must be asset|horizon|target_date, got {target_key!r}")
+    if parts[0] != asset_id:
+        raise LedgerError("target_key asset mismatch")
+    return parts[2]
+
+
+def trading_days_between(conn: sqlite3.Connection, asset_id: str, start: str, end: str) -> int:
+    """(start, end] 内该资产的已落库交易日数。"""
+    row = conn.execute(
+        "SELECT COUNT(*) FROM daily_observation WHERE asset_id=? AND session_date > ? AND session_date <= ?",
+        (asset_id, start, end),
+    ).fetchone()
+    return row[0]
+
+
+def last_session(conn: sqlite3.Connection, asset_id: str, on_or_before: str) -> str | None:
+    row = conn.execute(
+        "SELECT MAX(session_date) FROM daily_observation WHERE asset_id=? AND session_date <= ?",
+        (asset_id, on_or_before),
+    ).fetchone()
+    return row[0]
+
+
+@dataclass(frozen=True)
+class Forecast:
+    asset_id: str
+    layer: str
+    horizon_id: str
+    target_date: str
+    batch_id: str
+    forecast_family: str
+    model_id: str
+    issued_at: str
+    p_up: float
+    quantiles: tuple[float, float, float, float, float]
+    model_hash: str
+    protocol_hash: str
+    input_hash: str
+    revision_of: str | None = None
+    revision_reason: str | None = None
+
+    @property
+    def target_key(self) -> str:
+        return f"{self.asset_id}|{self.horizon_id}|{self.target_date}"
+
+    def forecast_hash(self) -> str:
+        return sha256_obj(
+            {
+                "target_key": self.target_key,
+                "forecast_family": self.forecast_family,
+                "model_id": self.model_id,
+                "issued_at": self.issued_at,
+                "p_up": self.p_up,
+                "quantiles": list(self.quantiles),
+                "model_hash": self.model_hash,
+                "protocol_hash": self.protocol_hash,
+                "input_hash": self.input_hash,
+                "revision_of": self.revision_of,
+                "revision_reason": self.revision_reason,
+            }
+        )
+
+    def forecast_id(self) -> str:
+        # 内容寻址：同一份预测重插得到同一 id → 由主键拦住重复。
+        return "fc_" + self.forecast_hash()[:24]
+
+
+def _deadline(family: str, issued: datetime) -> time:
+    return CUTOFF_EVENT if family == "EVENT_POST" else CUTOFF_DAILY
+
+
+def horizon_h(horizon_id: str) -> int:
+    h = TESTABLE_HORIZONS.get(horizon_id) or DESCRIPTIVE_HORIZONS.get(horizon_id) or \
+        UNTESTABLE_HORIZONS.get(horizon_id)
+    if h is None:
+        raise LedgerError(f"unknown horizon {horizon_id}")
+    return h
+
+
+def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
+    """写入预测。所有拒绝路径抛 LedgerError，不写任何行。"""
+    if f.forecast_family not in FAMILIES:
+        raise LedgerError(f"unknown family {f.forecast_family}")
+
+    issued = parse_et(f.issued_at)
+    # 规则：发布截止。EVENT_POST 允许 08:30 发布后（08:35），DAILY_PRE 必须 07:25 前。
+
+    if _target_date(conn, f.asset_id, f.target_key) != f.target_date:
+        raise LedgerError("target_date inconsistent with target_key")
+
+    prev_obs = last_session(conn, f.asset_id, issued.date().isoformat())
+    if prev_obs is None and conn.execute(
+        "SELECT 1 FROM daily_observation WHERE asset_id=?", (f.asset_id,)
+    ).fetchone() is None:
+        raise LedgerError("no observation at or before issue date: input cannot be verified")
+    if f.target_date <= prev_obs:
+        raise LedgerError(
+            f"target_date {f.target_date} must be after last known session {prev_obs} (no look-ahead)"
+        )
+
+    head, seq = chain_head(conn)
+    fid = f.forecast_id()
+    fhash = f.forecast_hash()
+    if f.revision_of is not None and conn.execute(
+        "SELECT 1 FROM forecast_ledger WHERE forecast_id=?", (f.revision_of,)
+    ).fetchone() is None:
+        raise LedgerError("revision_of points to unknown forecast")
+    try:
+        conn.execute("BEGIN")
+        _guard(
+            conn,
+            """INSERT INTO forecast_ledger(forecast_id, asset_id, layer, horizon_id, target_key,
+                 target_date, batch_id, forecast_family, model_id, revision_of, revision_reason,
+                 issued_at, p_up, q10, q25, q50, q75, q90, model_hash, protocol_hash, input_hash,
+                 forecast_hash, prev_hash)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                fid, f.asset_id, f.layer, f.horizon_id, f.target_key, f.target_date, f.batch_id,
+                f.forecast_family, f.model_id, f.revision_of, f.revision_reason, f.issued_at,
+                f.p_up, *f.quantiles, f.model_hash, f.protocol_hash, f.input_hash, fhash, head,
+            ),
+        )
+        # revision_of 必须指向同一 target_key + 同一 family（滚动预测不可冒充修正）
+        if f.revision_of is not None:
+            row = conn.execute(
+                "SELECT target_key, forecast_family FROM forecast_ledger WHERE forecast_id=?",
+                (f.revision_of,),
+            ).fetchone()
+            if row[0] != f.target_key or row[1] != f.forecast_family:
+                raise LedgerError("revision_of must share target_key and forecast_family (rolling ≠ revision)")
+        conn.execute(
+            "UPDATE chain_head SET head=?, seq=?, updated_at=? WHERE name='forecast_ledger'",
+            (fhash, seq + 1, datetime.now(ET).isoformat()),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return fid
+
+
+def record_void(conn: sqlite3.Connection, target_key: str, reason: str, detail: str = "") -> None:
+    if reason not in ("DATA_GAP", "IDENTITY"):
+        raise LedgerError(f"unexpected void reason {reason}")
+    _guard(
+        conn,
+        "INSERT INTO void_ledger(target_key, reason, detail, recorded_at) VALUES (?,?,?,?)",
+        (target_key, reason, detail, datetime.now(ET).isoformat()),
+    )
+
+
+def record_outcome(conn: sqlite3.Connection, asset_id: str, horizon_id: str, target_date: str,
+                   observed_at: str) -> str:
+    """结算：只从 daily_observation 现算。
+
+    交易日历 = 该资产已落库 session 序列。第 k 个交易日缺失即 VOID，绝不跨缺口算收益、绝不填充。
+    （周末/假日不在序列里，不构成缺口；缺失的工作日只能由上游会话清单判定，见 session_calendar 表。）
+    """
+    target_key = f"{asset_id}|{horizon_id}|{target_date}"
+    h = horizon_h(horizon_id)
+    base = conn.execute(
+        "SELECT MAX(session_date) FROM daily_observation WHERE asset_id=? AND session_date < ?",
+        (asset_id, target_date),
+    ).fetchone()[0]
+    if base is None:
+        raise LedgerError("no base session before target_date")
+    days = conn.execute(
+        "SELECT session_date, c, available_at FROM daily_observation WHERE asset_id=? AND session_date > ?"
+        " ORDER BY session_date ASC",
+        (asset_id, base),
+    ).fetchall()
+    if len(days) < h:
+        raise LedgerError("VOID_NOT_SETTLED: horizon not elapsed")
+    expected = expected_sessions(conn, asset_id, base, h)
+    actual = [d[0] for d in days[:h]]
+    if actual != expected:
+        missing = sorted(set(expected) - set(actual))
+        raise LedgerError(f"VOID_NOT_SETTLED: missing session {missing[0] if missing else '?'} inside horizon")
+
+    end_date, end_close, available_at = days[h - 1]
+    base_close = conn.execute(
+        "SELECT c FROM daily_observation WHERE asset_id=? AND session_date=?", (asset_id, base)
+    ).fetchone()[0]
+    if parse_et(observed_at) < parse_et(available_at):
+        raise LedgerError("observed_at precedes data availability")
+    realized = end_close / base_close - 1.0
+    okey = sha256_obj({"target_key": target_key, "realized_return": round(realized, 12),
+                       "base_date": base, "end_date": end_date})
+    _guard(
+        conn,
+        "INSERT INTO outcome_ledger(target_key, asset_id, realized_return, observed_at, outcome_hash)"
+        " VALUES (?,?,?,?,?)",
+        (target_key, asset_id, realized, observed_at, okey),
+    )
+    return target_key
+
+
+def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: int) -> list[str]:
+    """after 之后的前 h 个真实交易日。
+
+    来源优先级：session_calendar（官方日历，缺失即数据缺口）> 已落库序列（只能证明"库里有"）。
+    只有日历可用时才能把"缺一天"与"当天休市"区分开；日历缺失时按已落库序列，缺口不可见并如实标注。
+    """
+    has_cal = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_calendar'"
+    ).fetchone()
+    if has_cal:
+        rows = conn.execute(
+            "SELECT session_date FROM session_calendar WHERE asset_id=? AND session_date > ?"
+            " ORDER BY session_date ASC LIMIT ?",
+            (asset_id, after, h),
+        ).fetchall()
+        if len(rows) == h:
+            return [r[0] for r in rows]
+    rows = conn.execute(
+        "SELECT session_date FROM daily_observation WHERE asset_id=? AND session_date > ?"
+        " ORDER BY session_date ASC LIMIT ?",
+        (asset_id, after, h),
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | None = None) -> dict:
+    """按预测族评分。EVENT_POST 与 DAILY_PRE 永不合并（计划 §3）。"""
+    if family not in FAMILIES:
+        raise LedgerError(f"unknown family {family}")
+    sql = (
+        "SELECT f.forecast_id, f.id, f.p_up, f.q10, f.q25, f.q50, f.q75, f.q90, o.realized_return "
+        "FROM forecast_ledger f JOIN outcome_ledger o ON o.target_key = f.target_key "
+        "WHERE f.forecast_family = ?"
+    )
+    params: list = [family]
+    if model_id:
+        sql += " AND f.model_id = ?"
+        params.append(model_id)
+    rows = conn.execute(sql.replace("f.id", "f.horizon_id"), params).fetchall()
+    if not rows:
+        return {"family": family, "n": 0}
+    brier = 0.0
+    pinball = 0.0
+    hits = 0
+    for _fid, _hid, p, q10, q25, q50, q75, q90, r in rows:
+        y = 1.0 if r > 0 else 0.0
+        brier += (p - y) ** 2
+        hits += int((p > 0.5) == (y > 0.5))
+        for q, tau in ((q10, .1), (q25, .25), (q50, .5), (q75, .75), (q90, .9)):
+            d = r - q
+            pinball += max(tau * d, (tau - 1) * d)
+    n = len(rows)
+    return {"family": family, "n": n, "brier": brier / n,
+            "brier_baseline": 0.25, "pinball_sum": pinball / n, "hit_dir": hits / n}
+
+
+def calendar_coverage(conn: sqlite3.Connection, asset_id: str) -> str:
+    has_cal = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_calendar'"
+    ).fetchone()
+    if not has_cal:
+        return "NONE"
+    n = conn.execute("SELECT COUNT(*) FROM session_calendar WHERE asset_id=?", (asset_id,)).fetchone()[0]
+    return "OFFICIAL" if n else "NONE"
+
+
+def settle_and_score(conn: sqlite3.Connection) -> dict:
+    """到期目标 → outcome（或 VOID），然后评分。返回结算台账，供审计分母使用。
+
+    每个 forecast 恰好落入以下互斥分支之一，全部计数：
+      settled / void / orphan / pending
+    - orphan = 官方日历证明"应有交易日"，但数据缺 → 真数据缺口，立即 VOID(DATA_GAP)
+    - pending = 日历不可用且库内序列不足，或 h 未走完 → 未到期，不能判缺口
+    """
+    counts = {"settled": 0, "void": 0, "orphan": 0, "pending": 0}
+    for fid, asset_id, hid, tkey, tdate in conn.execute(
+        "SELECT forecast_id, asset_id, horizon_id, target_key, target_date FROM forecast_ledger"
+    ).fetchall():
+        if conn.execute("SELECT 1 FROM outcome_ledger WHERE target_key=?", (tkey,)).fetchone() or \
+           conn.execute("SELECT 1 FROM void_ledger WHERE target_key=?", (tkey,)).fetchone():
+            counts["settled"] += 1
+            continue
+        cov = calendar_coverage(conn, asset_id)
+        base = conn.execute(
+            "SELECT MAX(session_date) FROM daily_observation WHERE asset_id=? AND session_date < ?",
+            (asset_id, tdate),
+        ).fetchone()[0]
+        h = horizon_h(hid)
+        if base is None:
+            counts["pending"] += 1
+            continue
+        due = expected_sessions(conn, asset_id, base, h) if cov == "OFFICIAL" else None
+        if due is not None and len(due) == h:
+            try:
+                record_outcome(conn, asset_id, hid, tdate, datetime.now(ET).isoformat())
+                counts["settled"] += 1
+            except LedgerError as exc:
+                if str(exc).startswith("VOID_NOT_SETTLED"):
+                    record_void(conn, tkey, "DATA_GAP", str(exc))
+                    counts["orphan"] += 1
+                else:
+                    raise
+            continue
+        # 日历不可用：只能看库里序列。缺数据的判断交给上游，这里如实标 pending。
+        counts["pending"] += 1
+    return {**counts, "calendar_coverage": {a: calendar_coverage(conn, a) for (a,) in
+            conn.execute("SELECT DISTINCT asset_id FROM forecast_ledger")},
+            "daily_pre": score(conn, "DAILY_PRE"), "event_post": score(conn, "EVENT_POST")}

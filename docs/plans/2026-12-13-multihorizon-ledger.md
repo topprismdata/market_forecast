@@ -38,7 +38,9 @@ $$Y_{T,h}=\frac{C_{T+h-1}}{C_{T-1}}-1$$
 | 中观 | 11 个 GICS 板块 ETF | 与 SPY 强相关，独立样本远少于 13，评估时按相关性折减 |
 | 微观 | 个股（MAG7 起） | 事件驱动弱、噪声高，最后接入 |
 
-每层有独立基线：M1 昨日收益动量、M2 均值回复、M3 板块 β 回归到 SPY。**任何模型必须同时优于三条基线之一才入账**，否则该条预测标 `NO_SKILL`。
+每层有独立基线：M1 昨日收益动量、M2 均值回复、M3 板块 β 回归到 SPY。
+
+准入判据（预注册，二选一都不许事后改）：**在非重叠子样本上，预先指名的 1 条主基线被击败（Brier 更低且配对检验 p<0.05）** 即准入；另两条只作报告。不得用「击败哪条基线」的选择自由换取准入——主基线在注册表里写死，替换一次算一次新的 experiment。未准入 → 该条 `NO_SKILL`。
 
 ## 3. 三类记录，三个评价合同（GPT 第 4 轮）
 
@@ -66,7 +68,8 @@ evaluation_ledger(forecast_id, outcome_id, brier, pinball_sum, hit_dir, eval_ver
 
 不可变约束（每条要有负例测试）：
 - `forecast_id` 与 `(asset_id,target_key,model_hash,horizon_id)` 唯一；重复插入报错而非覆盖。
-- `issued_at < 07:25 ET` 且 `< outcome 的 observed_at`；违反 → 拒绝。
+- `DAILY_PRE`：`issued_at`（ET 本地时刻）必须 **< 07:25**；`EVENT_POST`：必须 **≥ 08:30**（宏观发布时点）且 < 08:35 截点。两族各自独立的发布窗口，不是同一个 07:25 一刀切（否则 §8 的事件族永远写不进库）。
+- 两族都要求 `issued_at < outcome.observed_at`；且 `target_date` 必须晚于 `issued_at` 日或之前最近一个已落库交易日（禁止把已发生区间当预测）。
 - `prev_hash` 必须指向该链当前头；插入即推进头。
 - 修订只能新增行（`revision_of` 指向旧行），不能 UPDATE 已发布行。
 
