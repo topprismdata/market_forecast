@@ -67,3 +67,17 @@ $$p_{\text{up}}=\Phi\!\left(\frac{0 \cdot r_{T-1}}{\hat\sigma}\right)=\Phi(0)=0.
 - `calendar_coverage=SPY:NONE` —— `session_calendar` 未导入官方日历，结算缺口检测目前不保证（计划 §4.1 已声明该限制）。
 - 期限缩放（σ→σ√h）未做，见后果 2。
 - 下一步的最小真实验证：等 2026-12-14 收盘后跑 `settle_and_score`，看 H_CLOSE_1 的 realized_return 与实际收盘是否一致。
+
+## 生产库与前置检查（2026-12-13 补）
+
+| 库 | 状态 | 用途 |
+|---|---|---|
+| `/tmp/mkt.db` | 4 行污染（issue=2026-12-11 = 数据截止日），链头 seq=4 | **废置**，append-only 删不掉；`preflight` 判 FAIL |
+| `data/ledger.db` | 0 行，链头 GENESIS，SPY 501 bar 至 2026-12-11 | **生产库**，已入 git 忽略之外的 `data/` |
+
+`tools/preflight.py` 三检：链头/行数一致、bar 数 ≥61、**无 `issue_day <= 数据截止日` 的违规行**。
+实测干净库 exit 0、污染库 exit 1 并列出违规行。定时任务必须先跑它。
+
+副发现：`/tmp/mkt.db` 的最后一根 SPY 收盘是 705.28，`data/ledger.db` 重新拉取后是 705.29 ——
+Yahoo 对同一交易日的收盘值有微小修订。`source_snapshot_hash` 会因此不同（`ea8c91e0…` vs `2f32f738…`），
+这正是快照哈希存在的理由；也说明**生产库应在发布当天重新 seed**，而不是复用几天前的库。
