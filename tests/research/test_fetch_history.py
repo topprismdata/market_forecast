@@ -127,3 +127,14 @@ def test_bar_is_namedtuple_with_expected_fields():
     assert isinstance(b, Bar)
     assert (b.session_date, b.o, b.h, b.l, b.c) == ("2011-12-12", 1.0, 2.0, 0.5, 1.5)
     assert b.volume == 100
+
+def test_save_only_never_creates_research_db(tmp_path, monkeypatch):
+    """--save-only 的硬约束：不建库、不导入（回归测试，防止 import 前移）。"""
+    from fetch_spy_history import main as cli_main
+
+    monkeypatch.setattr("fetch_spy_history.fetch", lambda *a, **k: SAMPLE)
+    db = tmp_path / "r.db"
+    rc = cli_main(["--save-only", "--outdir", str(tmp_path), "--db", str(db)])
+    assert rc == 0
+    assert not db.exists()
+    assert list(tmp_path.glob("SPY_15y_*.json"))
