@@ -375,6 +375,8 @@ def test_garch_recovers_known_params():
     assert fit.converged
     for k, v in zip(("w", "a", "b"), truth[:3]):
         assert abs(fit.params[k] - v) / v < 0.20, (k, fit.params[k], v)
+    # spec §4.3 第二道门：拟合的 LL 不得劣于真实参数下的 LL − 1e-3
+    assert _ll(fit.params, r) >= _ll(dict(zip(("w", "a", "b"), truth[:3])), r) - 1e-3
 
 def test_gjr_finds_asymmetry():
     r, truth = _sim(a=0.02, g=0.10, b=0.88)
@@ -386,9 +388,15 @@ def test_degenerate_series_not_converged():
         fit = fit_garch(np.zeros(500))       # 无波动 → 不可识别
     assert fit.converged is False
 
-def test_m0_uses_only_past():
-    y = np.r_[np.full(10, 0.01), np.full(10, 5.0)]
-    assert sigma_m0(y, 10) == pytest.approx(0.01)
+def test_m0_matches_sample_std_and_ignores_future():
+    past = np.array([0.01, -0.02, 0.03, -0.01, 0.02, -0.03, 0.015, -0.005])
+    y = np.r_[np.zeros(2), past, np.full(50, 5.0)]          # 未来被污染
+    i = 2 + len(past)
+    expect = float(np.std(past, ddof=1))                      # 均值已减，ddof=1
+    assert sigma_m0(y, i, window=len(past)) == pytest.approx(expect, rel=1e-12)
+    y2 = y.copy(); y2[i:] = 1.0                               # 未来再改一次
+    assert sigma_m0(y2, i, window=len(past)) == pytest.approx(expect, rel=1e-12)
+    assert sigma_m0(np.full(20, 0.01), 10) == pytest.approx(0.0, abs=1e-15)   # 常数窗 → 0，不是 RMS
 ```
 
 - [ ] **Step 2: 跑测试确认失败** → `ImportError`
