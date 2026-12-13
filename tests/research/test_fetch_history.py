@@ -138,3 +138,116 @@ def test_save_only_never_creates_research_db(tmp_path, monkeypatch):
     assert rc == 0
     assert not db.exists()
     assert list(tmp_path.glob("SPY_15y_*.json"))
+
+
+# ---- --from-file 离线路径与日历闸正/负测试 ----
+
+
+def _no_network(*a, **k):
+    raise AssertionError("must not fetch over network")
+
+
+def _stub_gate_skip(monkeypatch):
+    """把 research.nyse_hist 换成无 HOLIDAY_TABLE 的 stub → 闸 SKIPPED。"""
+    stub = types.ModuleType("research.nyse_hist")
+    monkeypatch.setitem(sys.modules, "research.nyse_hist", stub)
+
+
+def test_from_file_imports_offline_with_market_time(tmp_path, monkeypatch):
+    """--from-file：不联网、不再落盘；fetched_at 取 meta.regularMarketTime（epoch→UTC ISO）。"""
+    from datetime import datetime, timezone
+    from fetch_spy_history import main as cli_main
+
+    monkeypatch.setattr("fetch_spy_history.fetch", _no_network)
+    _stub_gate_skip(monkeypatch)
+
+    payload = json.loads(json.dumps(SAMPLE))
+    payload["chart"]["result"][0]["meta"] = {"regularMarketTime": T1}
+    src = tmp_path / "payload.json"
+    src.write_text(json.dumps(payload), encoding="utf-8")
+    db = tmp_path / "r.db"
+    outdir = tmp_path / "out"
+    rc = cli_main(["--from-file", str(src), "--db", str(db),
+                   "--outdir", str(outdir)])
+    assert rc == 0
+    assert not outdir.exists()                      # 不落盘
+    assert not list(tmp_path.glob("SPY_15y_*.json"))
+    conn = open_research(db)
+    assert conn.execute("SELECT COUNT(*) FROM bars_raw").fetchone()[0] == 1
+    fetched = conn.execute("SELECT fetched_at FROM bars_raw").fetchone()[0]
+    assert fetched == datetime.fromtimestamp(T1, timezone.utc).isoformat()
+
+
+def test_from_file_falls_back_to_mtime(tmp_path, monkeypatch):
+    """meta 缺 regularMarketTime → fetched_at 退化为源文件 mtime（UTC ISO）。"""
+    from datetime import datetime, timezone
+    from fetch_spy_history import main as cli_main
+
+    monkeypatch.setattr("fetch_spy_history.fetch", _no_network)
+    _stub_gate_skip(monkeypatch)
+
+    src = tmp_path / "payload.json"
+    src.write_text(json.dumps(SAMPLE), encoding="utf-8")  # 无 meta
+    db = tmp_path / "r.db"
+    rc = cli_main(["--from-file", str(src), "--db", str(db),
+                   "--outdir", str(tmp_path / "out")])
+    assert rc == 0
+    conn = open_research(db)
+    fetched = conn.execute("SELECT fetched_at FROM bars_raw").fetchone()[0]
+    want = datetime.fromtimestamp(src.stat().st_mtime, timezone.utc).isoformat()
+    assert fetched == want
+
+
+def _gate_stub(monkeypatch, holidays):
+    stub = types.ModuleType("research.nyse_hist")
+    stub.HOLIDAY_TABLE = {2011: holidays}
+    # record_calendar_history 在模块级 import sessions_for_year；闸路径不调用它
+    stub.sessions_for_year = lambda year: None
+    monkeypatch.setitem(sys.modules, "research.nyse_hist", stub)
+
+
+def _window_2011_sessions():
+    """2011-12-12..2011-12-31 内的工作日，减去假日 12-26（独立复算的预言）。"""
+    from datetime import date, timedelta
+    d, out = date(2011, 12, 12), []
+    while d <= date(2011, 12, 31):
+        if d.weekday() < 5 and d != date(2011, 12, 26):
+            out.append(d.isoformat())
+        d += timedelta(days=1)
+    return out
+
+
+def _insert_bars(conn, dates):
+    conn.executemany(
+        "INSERT INTO bars_raw VALUES ('SPY',?,1,2,0.5,1.5,100,'shaG',"
+        "'2026-12-13T00:00:00+00:00',?||'T16:05:00-05:00')",
+        [(d, d) for d in dates])
+    conn.commit()
+
+
+def test_calendar_gate_passes_on_exact_window_match(tmp_path, monkeypatch):
+    """2011 部分年：bars 与窗口内工作日−假日双向等号 → 闸通过（返回空）。"""
+    from datetime import date
+    from fetch_spy_history import check_calendar_gate
+    _gate_stub(monkeypatch, [date(2011, 12, 26)])
+    conn = open_research(tmp_path / "r.db")
+    _insert_bars(conn, _window_2011_sessions())
+    assert check_calendar_gate(conn) == []
+
+
+def test_calendar_gate_fails_on_missing_and_ghost(tmp_path, monkeypatch):
+    """缺一个会话 或 多一个幽灵交易日 → SystemExit（双向等号）。"""
+    from datetime import date
+    from fetch_spy_history import check_calendar_gate
+    _gate_stub(monkeypatch, [date(2011, 12, 26)])
+
+    conn = open_research(tmp_path / "missing.db")
+    sessions = _window_2011_sessions()
+    _insert_bars(conn, sessions[:-1])               # 缺最后一天
+    with pytest.raises(SystemExit, match="disagrees"):
+        check_calendar_gate(conn)
+
+    conn2 = open_research(tmp_path / "ghost.db")
+    _insert_bars(conn2, sessions + ["2011-12-26"])  # 假日当交易日 → 幽灵
+    with pytest.raises(SystemExit, match="disagrees"):
+        check_calendar_gate(conn2)

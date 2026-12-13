@@ -43,3 +43,22 @@ def test_pred_is_append_only(tmp_path):
     conn.execute("INSERT INTO walkforward_pred VALUES ('DIRECTION','run1','LR8','2020-01-02','2020-01-02',NULL,NULL,0.53,0.2209,0.01,1)")
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         conn.execute("UPDATE walkforward_pred SET sigma=1.0")
+
+
+def test_insert_or_replace_cannot_bypass_triggers(tmp_path):
+    """C1 回归：open_research 必须开 recursive_triggers=ON。
+
+    默认 recursive_triggers=OFF 时，INSERT OR REPLACE 的冲突行删除不经过
+    用户触发器，append-only/single-write 约束被静默绕过。
+    """
+    conn = open_research(tmp_path / "r.db")
+    conn.execute("INSERT INTO walkforward_pred VALUES "
+                 "('SCALE','run1','M0','2020-01-02','2020-01-02',0.01,0.5,NULL,NULL,0.01,1)")
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        conn.execute("INSERT OR REPLACE INTO walkforward_pred VALUES "
+                     "('SCALE','run1','M0','2020-01-02','2020-01-02',0.9,0.5,NULL,NULL,0.01,1)")
+    conn.execute("INSERT INTO verdict VALUES "
+                 "('SCALE','run1','h','NO_GAIN','M2',0.01,0.0,0.02,'{}','2026-12-13T00:00:00Z')")
+    with pytest.raises(sqlite3.IntegrityError, match="single-write"):
+        conn.execute("INSERT OR REPLACE INTO verdict VALUES "
+                     "('SCALE','run1','h','GAIN','M2',0.01,0.0,0.02,'{}','2026-12-13T00:00:00Z')")

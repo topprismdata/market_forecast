@@ -102,12 +102,30 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=str(
         ROOT / "docs" / "research" / "volatility-walkforward-prereg-2026-12-13.json"))
     ap.add_argument("--freeze-date", default="2026-12-13")
+    ap.add_argument("--force", action="store_true",
+                    help="覆盖已存在的 prereg 文件（必须同时提供 --revision-note）")
+    ap.add_argument("--revision-note", default=None,
+                    help="--force 时的修订说明，追加进 revision_log")
     args = ap.parse_args(argv)
+    out_path = Path(args.out)
+    if out_path.exists() and not args.force:
+        raise SystemExit(
+            f"prereg already exists: {out_path}（拒绝覆盖；确需修订请加 "
+            f"--force --revision-note）")
+    if args.force and not args.revision_note:
+        raise SystemExit("--force 需要 --revision-note（修订必须留痕）")
     conn = open_research(args.db, create=False)
     p = build_prereg(conn, args.freeze_date)
+    if args.force:
+        old_log: list = []
+        if out_path.exists():
+            old_log = list(json.loads(out_path.read_text(encoding="utf-8"))
+                           .get("revision_log", []))
+        p["revision_log"] = old_log + [
+            {"date": args.freeze_date, "note": args.revision_note}]
     p["prereg_sha256"] = canonical_sha256({k: v for k, v in p.items()})
-    Path(args.out).write_text(json.dumps(p, indent=2, ensure_ascii=False) + "\n",
-                              encoding="utf-8")
+    out_path.write_text(json.dumps(p, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8")
     print(f"prereg sha256={p['prereg_sha256']} windows={len(p['windows'])} "
           f"{p['windows'][0]['test_start']}..{p['windows'][-1]['test_end']} -> {args.out}")
     return 0

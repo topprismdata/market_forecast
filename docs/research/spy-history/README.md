@@ -28,10 +28,14 @@
 | 2011 | OFFICIAL（部分年，库内自 12-12） | — |
 | 2012–2024 | OFFICIAL | 2012: `SANDY_TIER_B`（10-29/30，Euronext PR，Tier B，用户裁决 D7）<br>2018: `BUSH_DEC5_TIER_A`（12-05，ICE PR PDF） |
 | 2025 | OFFICIAL | `JAN9_MOURNING_TIER_A`（Carter 国葬，ICE PR） |
-| 2026 | PARTIAL_YEAR | — |
+| 2026 | OFFICIAL（部分年，库内自 01-01 至 12-11） | — |
 
-**闸门**：`工作日 − HOLIDAY_TABLE[year]` 与 `bars_raw` 该年会话集**双向等号**。
-实测 2012–2025 全 EQUAL；2011 / 2026 为部分年，只做子集。Sandy 与 Bush 的 PR 归档
+**闸门**（`fetch_spy_history.check_calendar_gate`，导入后执行）：
+`工作日 − HOLIDAY_TABLE[year]` 与 `bars_raw` 该年会话集**双向等号**。
+2011 / 2026 为部分年：只在 payload 实际覆盖窗口（含两端，
+`record_calendar_history.WINDOWS`：2011→12-12..12-31，2026→01-01..12-11）内做双向等号；
+其余年份全年双向等号。多一天（幽灵交易日）或缺一天都 `SystemExit`。
+实测 2012–2025 全 EQUAL；Sandy 与 Bush 的 PR 归档
 仍记 PENDING（CDX 抓取被限流，确切错误日志在 md 里），这两天由 bars 等号独立锁定。
 
 ## 3. 预注册
@@ -44,7 +48,7 @@ sha256 = `53a10208a872d180e7b58d76d25c14ca0e29fba49ff9f229d77f2863e9845cc1`
 - bootstrap：stationary block，`block_mean=20`，`n=10000`，`seed=20261213`
 - 门：均值差 < 0、95% 上分位 < 0、窗口胜率 ≥ 60%（=10 窗里 ≥ 6）
 
-## 4. 结果（run `r20261214b`）
+## 4. 结果（run `r20261214c`）
 
 ### 尺度轨（QLIKE，方差形式 `log σ² + Y²/σ²`，越小越好）
 
@@ -116,10 +120,17 @@ python3 tools/verify_vol_research.py --run-id rXXXX_dir   --track DIRECTION
 窗口胜率、校准斜率与判决，与 `verdict` 行逐项比对；不一致 exit 1。
 本次 run 两个 track 均输出 `OK: verdict reproduced`。
 
+验证通过后落盘**复算工件** `docs/research/volatility-walkforward-run-<run_id>.json`
+（含逐项比对结果与 prereg sha；`--artifact-dir` 可覆盖目录）。
+工件缺失或 `verdict` 行不存在 → exit 1（`MISSING`）。
+
 ## 6. 复现注意
 
 - 研究库 `data/research.db` 与 payload 均 **gitignored**（`*.db`），只提交脚本、测试、
   预注册与本文档；重跑需先 `--save-only` 拉 payload 再显式导入。
+- **离线导入**：`python3 tools/fetch_spy_history.py --from-file data/SPY_15y_YYYYMMDD.json`
+  ——不重新联网、不再落盘；`fetched_at` 取 payload 的 `meta.regularMarketTime`
+  （epoch→UTC ISO），缺失则退化为源文件 mtime。导入后同样过日历闸。
 - `verdict` 表单写（UPDATE/DELETE 触发器拒绝）。重跑必须用新 `run_id`。
 - 测试 fixture（`tests/research/conftest.py`）的**日期是官方日历会话**，价格是固定种子随机游走——
   测试只验证机制，不验证市场结论。

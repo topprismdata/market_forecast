@@ -13,6 +13,9 @@
   python3 tools/fetch_spy_history.py --save-only
       只落盘 payload 到 data/ 并打印 bars/sha/跨度；不建库、不导入。
       （导入是 Task 4/6 之后的显式步骤；本脚本默认模式才会写 data/research.db。）
+  python3 tools/fetch_spy_history.py --from-file data/SPY_15y_YYYYMMDD.json
+      离线导入：使用已落盘 payload（fetched_at 取 meta.regularMarketTime，
+      缺失回退文件 mtime）；不重新联网、不再落盘。
 """
 from __future__ import annotations
 
@@ -152,8 +155,9 @@ def check_calendar_gate(conn) -> list[str]:
     HOLIDAY_TABLE 来自 src/research/nyse_hist.py（Task 3 交付）：
     - 模块缺失（Task 3 未落地）→ 打印 SKIPPED，返回 []，不阻断提交。
     - 存在 → 对 bars_raw 中出现的每个年份做校验：
-      完整年份（< 当前年）：工作日 − 假日 与 bars 会话集**双向等号**；
-      当前年（数据不完整，如 2026）：只做 bars ⊆ sessions。
+      年份在 WINDOWS 内（部分年，如 2011/2026）：只在 payload 实际覆盖
+        窗口（含两端）内做**双向等号**；
+      其余年份：全年**双向等号**（工作日 − 假日 == bars 会话集）。
       不等 → 打印差集并 SystemExit。
     """
     try:
@@ -161,7 +165,9 @@ def check_calendar_gate(conn) -> list[str]:
     except ImportError:
         print("calendar gate: SKIPPED (nyse_hist not available; enforced in Task 3)")
         return []
-    current_year = date.today().year
+    if str(ROOT / "tools") not in sys.path:
+        sys.path.insert(0, str(ROOT / "tools"))
+    from record_calendar_history import WINDOWS
     bar_years = {int(r[0][:4]) for r in
                  conn.execute("SELECT DISTINCT session_date FROM bars_raw")}
     problems: list[str] = []
@@ -174,15 +180,16 @@ def check_calendar_gate(conn) -> list[str]:
         bars = {r[0] for r in conn.execute(
             "SELECT session_date FROM bars_raw WHERE session_date LIKE ?",
             (f"{year}-%",))}
+        if year in WINDOWS:
+            # 部分年：只在 payload 实际覆盖窗口（含两端）内做双向等号
+            lo, hi = WINDOWS[year]
+            sessions = {d for d in sessions if lo <= d <= hi}
+            bars = {d for d in bars if lo <= d <= hi}
         extra = bars - sessions          # 幽灵交易日（假日表缺项）
-        if year >= current_year:         # 不完整年份：只查 bars ⊆ sessions
-            if extra:
-                problems.append(f"{year}: bars not in sessions: {sorted(extra)}")
-        else:
-            missing = sessions - bars    # 缺 bar（可能是真缺口，也可能是假日表多项）
-            if extra or missing:
-                problems.append(
-                    f"{year}: extra={sorted(extra)} missing={sorted(missing)}")
+        missing = sessions - bars        # 缺 bar（真缺口或假日表多项）
+        if extra or missing:
+            problems.append(
+                f"{year}: extra={sorted(extra)} missing={sorted(missing)}")
     if problems:
         for p in problems:
             print(f"calendar gate MISMATCH: {p}")
@@ -199,16 +206,34 @@ def main(argv: list[str] | None = None) -> int:
                     help="研究库路径（仅非 --save-only 模式使用）")
     ap.add_argument("--save-only", action="store_true",
                     help="只落盘 payload，不建库、不导入")
+    ap.add_argument("--from-file", metavar="PATH", default=None,
+                    help="使用已落盘 payload JSON（离线；不重新联网、不再落盘）")
     args = ap.parse_args(argv)
 
-    payload = fetch(args.range_)
-    bars = normalize(payload)
-    sha = payload_sha256(payload)
-    fetched_at = datetime.now(UTC).isoformat()
-    out = save_payload(payload, Path(args.outdir))
+    if args.from_file:
+        src = Path(args.from_file)
+        payload = json.loads(src.read_text(encoding="utf-8"))
+        err = (payload.get("chart") or {}).get("error")
+        if err is not None:
+            raise RuntimeError(f"yahoo chart error: {err}")
+        bars = normalize(payload)
+        sha = payload_sha256(payload)
+        meta = ((payload.get("chart") or {}).get("result") or [{}])[0].get("meta") or {}
+        rmt = meta.get("regularMarketTime")
+        if rmt is not None:
+            fetched_at = datetime.fromtimestamp(int(rmt), UTC).isoformat()
+        else:
+            fetched_at = datetime.fromtimestamp(src.stat().st_mtime, UTC).isoformat()
+        saved = "(--from-file: 不落盘)"
+    else:
+        payload = fetch(args.range_)
+        bars = normalize(payload)
+        sha = payload_sha256(payload)
+        fetched_at = datetime.now(UTC).isoformat()
+        saved = str(save_payload(payload, Path(args.outdir)))
     span = f"{bars[0].session_date}..{bars[-1].session_date}" if bars else "empty"
     print(f"SPY {args.range_} bars={len(bars)} sha256={sha} span={span} "
-          f"fetched_at={fetched_at} saved={out}")
+          f"fetched_at={fetched_at} saved={saved}")
 
     if args.save_only:
         return 0  # 不建库、不导入（Task 4/6 的显式步骤）

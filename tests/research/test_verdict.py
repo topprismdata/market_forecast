@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 from research.db import open_research  # noqa: E402
-from research.verdict import block_bootstrap_ci, decide  # noqa: E402
+from research.verdict import block_bootstrap_ci, decide, evaluate  # noqa: E402
 
 PREREG = {
     "prereg_sha256": "s" * 64,
@@ -135,3 +135,51 @@ def test_direction_gate_rejects_bad_calibration(tmp_path):
     assert r["verdict"] == "NO_GAIN"
     assert r["calibration_slope"] is not None
     assert not (0.5 <= r["calibration_slope"] <= 1.5)
+
+
+def test_evaluate_excludes_out_of_window_rows(tmp_path):
+    """in_test_window=0 的行（如 fit 区残留）不得进入均值/判决。"""
+    conn = _db_with_diffs(tmp_path, m2_minus_m0=-0.02)
+    baseline = evaluate(conn, "runX", PREREG)
+    # 插一条窗口外、qlike 极负的 M0 行：若被计入，M0 均值暴跌 → diff 转正 → NO_GAIN
+    conn.execute(
+        "INSERT INTO walkforward_pred VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("SCALE", "runX", "M0", "2024-01-01", "2024-01-01", 0.01, -99.0,
+         None, None, 0.001, 0))
+    conn.commit()
+    r = evaluate(conn, "runX", PREREG)
+    assert r["primary_diff"] == pytest.approx(baseline["primary_diff"])
+    assert r["verdict"] == baseline["verdict"] == "GAIN"
+
+
+@pytest.mark.parametrize("bad_gate", [
+    {"mean_lt_zero": False, "ci95_upper_lt_zero": True, "window_win_rate": 0.60,
+     "direction_calibration_slope": [0.5, 1.5]},
+    {"mean_lt_zero": True, "ci95_upper_lt_zero": False, "window_win_rate": 0.60,
+     "direction_calibration_slope": [0.5, 1.5]},
+    {"mean_lt_zero": None, "ci95_upper_lt_zero": True, "window_win_rate": 0.60,
+     "direction_calibration_slope": [0.5, 1.5]},
+])
+def test_gate_not_true_raises_systemexit(tmp_path, bad_gate):
+    """门禁必须显式声明 true；任何非 True（含 None/缺键）→ SystemExit。"""
+    conn = _db_with_diffs(tmp_path, m2_minus_m0=-0.02)
+    p = dict(PREREG, gate=bad_gate)
+    with pytest.raises(SystemExit):
+        evaluate(conn, "runX", p)
+
+
+def test_single_arm_raises_runtimeerror(tmp_path):
+    """只有 base 臂有预测 → 无法配对比较 → RuntimeError。"""
+    conn = _db(tmp_path)
+    _add(conn, "runZ", "M0", DATES, [0.0] * len(DATES))
+    conn.commit()
+    with pytest.raises(RuntimeError, match=">=2 arms"):
+        evaluate(conn, "runZ", PREREG)
+
+
+def test_evaluate_does_not_write(tmp_path):
+    """evaluate 是纯重算：不得写 verdict 表（写入是 decide 的职责）。"""
+    conn = _db_with_diffs(tmp_path, m2_minus_m0=-0.02)
+    evaluate(conn, "runX", PREREG)
+    cnt = conn.execute("SELECT COUNT(*) FROM verdict").fetchone()[0]
+    assert cnt == 0

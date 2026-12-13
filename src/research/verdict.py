@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 from datetime import datetime, timezone
 
 import numpy as np
@@ -32,24 +31,33 @@ def block_bootstrap_ci(d: np.ndarray, block_mean: int = 20, n: int = 10000,
     return (float(np.percentile(out, 2.5)), float(np.percentile(out, 97.5)))
 
 
-def decide(conn, run_id: str, prereg: dict, track: str = "SCALE") -> dict:
+def evaluate(conn, run_id: str, prereg: dict, track: str = "SCALE") -> dict:
+    """判决的纯重算：不写库、不 commit（独立 verifier 复用此入口）。
+
+    均值/差值/逐窗统计只计 in_test_window=1 的行；DIRECTION 校准、
+    missing_frac 与 tested 分母保持原口径不变。
+    """
     arms = prereg["arms_scale"] if track == "SCALE" else prereg["arms_direction"]
     base = "M0" if track == "SCALE" else "BASE"
     col = "qlike" if track == "SCALE" else "brier"
     means = {}
     for a in arms:
         v = conn.execute(f"SELECT AVG({col}) FROM walkforward_pred WHERE track=? "
-                         "AND run_id=? AND arm=?", (track, run_id, a)).fetchone()[0]
+                         "AND run_id=? AND arm=? AND in_test_window=1",
+                         (track, run_id, a)).fetchone()[0]
         if v is not None:
             means[a] = v
     if not means:
         raise RuntimeError(f"no predictions for track={track} run_id={run_id}")
     ranked = sorted(means, key=lambda a: (means[a], a))
-    top = ranked[0] if ranked[0] != base else (ranked[1] if len(ranked) > 1 else base)
+    if len(ranked) < 2:
+        raise RuntimeError(f"need >=2 arms with predictions (base={base}), got {ranked}")
+    top = ranked[0] if ranked[0] != base else ranked[1]
     rows = conn.execute(
         f"SELECT p.target_date, p.{col}-q.{col} FROM walkforward_pred p JOIN walkforward_pred q "
         "ON p.track=q.track AND p.run_id=q.run_id AND p.target_date=q.target_date AND q.arm=? "
-        "WHERE p.track=? AND p.run_id=? AND p.arm=? ORDER BY p.target_date",
+        "WHERE p.track=? AND p.run_id=? AND p.arm=? "
+        "AND p.in_test_window=1 AND q.in_test_window=1 ORDER BY p.target_date",
         (base, track, run_id, top)).fetchall()
     d = np.array([r[1] for r in rows], dtype=float)
     lo, hi = block_bootstrap_ci(d, prereg["bootstrap"]["block_mean"],
@@ -95,6 +103,9 @@ def decide(conn, run_id: str, prereg: dict, track: str = "SCALE") -> dict:
         missing_frac = k / tested if tested else 0.0
 
     gate = prereg["gate"]
+    if gate.get("mean_lt_zero") is not True or gate.get("ci95_upper_lt_zero") is not True:
+        raise SystemExit("prereg gate must declare mean_lt_zero=true and "
+                         "ci95_upper_lt_zero=true")
     meets = (float(np.mean(d)) < 0 and hi < 0 and win_rate >= gate["window_win_rate"])
     if track == "DIRECTION":
         lo_s, hi_s = gate["direction_calibration_slope"]
@@ -105,16 +116,25 @@ def decide(conn, run_id: str, prereg: dict, track: str = "SCALE") -> dict:
         verdict = "GAIN"
     else:
         verdict = "NO_GAIN"
+    n = conn.execute("SELECT COUNT(*) FROM walkforward_pred WHERE track=? AND run_id=? "
+                     "AND in_test_window=1", (track, run_id)).fetchone()[0]
     rec = {"verdict": verdict, "top_arm": top, "primary_diff": float(np.mean(d)),
            "ci_lo": lo, "ci_hi": hi,
            "eras_json": json.dumps({"per_window": per_window, "per_year": years,
                                     "win_rate": win_rate,
                                     "calibration_slope": calib}, ensure_ascii=False),
-           "calibration_slope": calib}
+           "calibration_slope": calib,
+           "means": means, "per_window": per_window, "win_rate": win_rate, "n": n}
+    return rec
+
+
+def decide(conn, run_id: str, prereg: dict, track: str = "SCALE") -> dict:
+    """evaluate + 单次 verdict 行写入（PK 防双写；触发器禁 UPDATE/DELETE）。"""
+    rec = evaluate(conn, run_id, prereg, track)
     conn.execute(
         "INSERT INTO verdict VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (track, run_id, prereg["prereg_sha256"], verdict, top, rec["primary_diff"],
-         lo, hi, rec["eras_json"],
+        (track, run_id, prereg["prereg_sha256"], rec["verdict"], rec["top_arm"],
+         rec["primary_diff"], rec["ci_lo"], rec["ci_hi"], rec["eras_json"],
          datetime.now(timezone.utc).isoformat(timespec="seconds")))
     conn.commit()
     return rec

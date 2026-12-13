@@ -44,13 +44,18 @@ def features(closes: np.ndarray, i: int) -> np.ndarray:
             1.0 if closes[i - 1] > ma200 else 0.0,
             skew,
         ], dtype=float)
-    return np.nan_to_num(f, nan=0.0, posinf=0.0, neginf=0.0)
+    bad = np.flatnonzero(~np.isfinite(f))
+    if bad.size:
+        raise ValueError(
+            f"features produced non-finite values at indices {bad.tolist()}")
+    return f
 
 
-def history_up_rate(closes: np.ndarray, i: int, window: int = 250) -> float | None:
-    """截至 T-1 的历史上涨比例：最近 min(window, 全部) 个日收益。不足 20 个返回 None。"""
+def history_up_rate(closes: np.ndarray, i: int, window: int = 250,
+                    min_obs: int = 20) -> float | None:
+    """截至 T-1 的历史上涨比例：最近 min(window, 全部) 个日收益。不足 min_obs 个返回 None。"""
     r = _logret(closes, i)
-    if len(r) < 20:
+    if len(r) < min_obs:
         return None
     r = r[-window:] if len(r) > window else r      # 热身期扩张窗口
     return float(np.mean(r > 0))

@@ -37,26 +37,78 @@ def small(tmp_path):
     return conn, p
 
 
+def _pred_rows(conn2, run_id):
+    """(arm, target_date) -> (sigma, qlike, realized_return)。"""
+    return {(arm, d): (s, q, t) for arm, d, s, q, t in conn2.execute(
+        "SELECT arm, target_date, sigma, qlike, realized_return"
+        " FROM walkforward_pred WHERE run_id=?", (run_id,))}
+
+
 def test_future_prices_do_not_change_past_predictions(tmp_path, small):
+    """C2（评审整改重写）：在 w0 测试窗中点改价，相等区逐行全等、必变区逐行必变。
+
+    相等区（target_date < cutoff）：任何臂的 σ/qlike/收益都不得读取 cutoff 之后的
+    收盘价——逐行逐位全等（前视泄漏检测）。
+    必变区（target_date >= cutoff）分两带：
+      带 A [cutoff, cutoff+M0_window]：cutoff 当日收益被改，且仍在 M0 滚动窗内、
+        进入 M1 全前缀 EWMA 与 M2/M3 递推——全臂逐行必变；
+      带 B (> cutoff+M0_window)：M1/M2/M3 的全前缀/递推仍携带改动——逐行必变；
+        M0 的 60 日窗已滚出被改收益，允许逐位相同（窗口估计量的正确行为，非泄漏）。
+    """
     conn, prereg = small
-    a = run(conn, prereg, "runA", skip_positive_control=True)
-    _shuffle_prices_after(conn, "2026-01-01")
+    run(conn, prereg, "runA", skip_positive_control=True)
+    dates, _ = load_closes(conn)
+    w0 = prereg["windows"][0]
+    win = prereg["scale_model"]["M0_window"]
+    i0, i1 = dates.index(w0["test_start"]), dates.index(w0["test_end"])
+    ic = (i0 + i1) // 2
+    cutoff = dates[ic]
+    band_a = set(dates[ic:ic + win + 1])          # cutoff .. cutoff+win（含）
+    _shuffle_prices_after(conn, cutoff)
     conn2 = _reopen(tmp_path)
-    b = run(conn2, prereg, "runB", skip_positive_control=True)
+    run(conn2, prereg, "runB", skip_positive_control=True)
 
-    def rows(r):
-        return conn2.execute(
-            "SELECT arm,target_date,sigma FROM walkforward_pred WHERE run_id=?"
-            " AND target_date<'2025-06-01' ORDER BY arm,target_date", (r,)).fetchall()
+    ra, rb = _pred_rows(conn2, "runA"), _pred_rows(conn2, "runB")
+    assert set(ra) == set(rb) and len(ra) > 0
+    n_eq = n_ch = 0
+    for (arm, d), row in ra.items():
+        if d < cutoff:
+            assert rb[(arm, d)] == row, f"lookahead leak: {arm} {d}"
+            n_eq += 1
+        elif d in band_a:
+            assert rb[(arm, d)] != row, f"change not propagated: {arm} {d}"
+            n_ch += 1
+        elif arm != "M0":
+            assert rb[(arm, d)] != row, f"change not propagated: {arm} {d}"
+            n_ch += 1
+    assert n_eq > 0 and n_ch > 0   # 非空转
 
-    ra = conn2.execute(
-        "SELECT arm,target_date,sigma FROM walkforward_pred WHERE run_id='runA'"
-        " AND target_date<'2025-06-01' ORDER BY arm,target_date").fetchall()
-    assert len(ra) > 0
-    assert rows("runB") is not None
-    # runA 用未改数据；runB 用改后数据。截断点必须早于改动点才可比。
-    # 这里改动点在 2026，而比较窗口止于 2025-06 → 必须完全一致。
-    assert ra == rows("runA")
+
+def test_target_day_close_does_not_change_its_own_sigma(tmp_path, small):
+    """target 日收盘价不变性：改 c[t] 不得影响 target t 的 σ（σ 只读 y[:t]），
+    但 t 日的收益与 qlike 必须变。抓住 y[:i]→y[:i+1] 类前视变异。"""
+    conn, prereg = small
+    run(conn, prereg, "IA", skip_positive_control=True)
+    dates, _ = load_closes(conn)
+    w0 = prereg["windows"][0]
+    i0, i1 = dates.index(w0["test_start"]), dates.index(w0["test_end"])
+    t = dates[(i0 + i1) // 2]
+    conn.execute("UPDATE bars_raw SET c = c * 2 WHERE session_date = ?", (t,))
+    conn.commit()
+    conn2 = _reopen(tmp_path)
+    run(conn2, prereg, "IB", skip_positive_control=True)
+
+    def rows(run_id):
+        return {arm: (s, q, t_) for arm, s, q, t_ in conn2.execute(
+            "SELECT arm, sigma, qlike, realized_return FROM walkforward_pred"
+            " WHERE run_id=? AND target_date=?", (run_id, t))}
+
+    ra, rb = rows("IA"), rows("IB")
+    assert set(ra) == {"M0", "M1", "M2", "M3"}
+    for arm in ra:
+        assert ra[arm][0] == rb[arm][0], f"{arm}: sigma moved with target-day close"
+        assert ra[arm][2] != rb[arm][2], f"{arm}: target return unchanged"
+        assert ra[arm][1] != rb[arm][1], f"{arm}: qlike unchanged"
 
 
 def test_nonconverged_fit_falls_back_to_m0(tmp_path, small, monkeypatch):

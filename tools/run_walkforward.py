@@ -18,7 +18,6 @@ sys.path.insert(0, str(ROOT / "src"))
 from research import scales  # noqa: E402
 from research.db import open_research  # noqa: E402
 from research.direction import features, fit_logit, history_up_rate, predict  # noqa: E402
-from research.verdict import block_bootstrap_ci  # noqa: E402
 
 
 def _sim_garch(w=0.02, a=0.08, b=0.90, g=0.0, n=5000, seed=7):
@@ -62,7 +61,44 @@ def load_closes(conn):
     return dates, closes
 
 
+def _idx_of(idx: dict, w: dict, key: str) -> int:
+    """窗口边界键解析：prereg 缺键或日期不在 bars 里 → SystemExit（含 window_id+key+日期）。"""
+    if key not in w:
+        raise SystemExit(f"window {w.get('window_id')}: prereg window missing key {key!r}")
+    d = w[key]
+    if d not in idx:
+        raise SystemExit(f"window {w.get('window_id')}: {key}={d} not found in bars_raw")
+    return idx[d]
+
+
+def _check_sourced(conn) -> None:
+    """M4 日历门：bars_raw 覆盖的每个年都须有官方日历取证年，
+    且该年 bars 会话日必须 ⊆ 该年 session_calendar_sourced 会话集。"""
+    bar_dates = [r[0] for r in conn.execute(
+        "SELECT DISTINCT session_date FROM bars_raw WHERE asset_id='SPY' ORDER BY session_date")]
+    by_year: dict[int, list[str]] = {}
+    for d in bar_dates:
+        by_year.setdefault(int(d[:4]), []).append(d)
+    sourced: dict[int, set] = {}
+    for y, ds in conn.execute(
+            "SELECT year, session_date FROM session_calendar_sourced WHERE asset_id='SPY'"):
+        sourced.setdefault(int(y), set()).add(ds)
+    problems = []
+    for y in sorted(by_year):
+        if y not in sourced:
+            problems.append(f"year {y}: no sourced official calendar "
+                            f"({len(by_year[y])} bar dates, {by_year[y][0]}..{by_year[y][-1]})")
+            continue
+        missing = [d for d in by_year[y] if d not in sourced[y]]
+        if missing:
+            problems.append(f"year {y}: {len(missing)} bar dates missing from sourced sessions "
+                            f"(e.g. {missing[:5]})")
+    if problems:
+        raise SystemExit("M4 calendar gate failed:\n  " + "\n  ".join(problems))
+
+
 def run(conn, prereg: dict, run_id: str, *, skip_positive_control: bool = False) -> dict:
+    _check_sourced(conn)
     if not skip_positive_control:
         positive_control()
     dates, closes = load_closes(conn)
@@ -70,16 +106,17 @@ def run(conn, prereg: dict, run_id: str, *, skip_positive_control: bool = False)
     y = np.zeros(len(closes))
     y[1:] = closes[1:] / closes[:-1] - 1.0
     arms = prereg["arms_scale"]
+    sm = prereg["scale_model"]
     for w in prereg["windows"]:
-        ts, te = idx[w["train_start"]], idx[w["train_end"]]
-        ss, se = idx[w["test_start"]], idx[w["test_end"]]
+        ts, te = _idx_of(idx, w, "train_start"), _idx_of(idx, w, "train_end")
+        ss, se = _idx_of(idx, w, "test_start"), _idx_of(idx, w, "test_end")
         assert te + 1 == ss, (w, te, ss)
         train_y = y[ts:te + 1]
         fits = {}
         for arm in ("M2", "M3"):
             gjr = arm == "M3"
-            sig, fit = scales.sigma_m2_or_m3(train_y, None, gjr)
-            fits[arm] = (sig, fit)
+            _, fit = scales.sigma_m2_or_m3(train_y, None, gjr)
+            fits[arm] = fit
             conn.execute(
                 "INSERT INTO walkforward_fit VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 ("SCALE", run_id, arm, w["window_id"], w["train_start"], w["train_end"],
@@ -89,13 +126,16 @@ def run(conn, prereg: dict, run_id: str, *, skip_positive_control: bool = False)
             target = y[i]
             for arm in arms:
                 if arm == "M0":
-                    s = scales.sigma_m0(y, i)
+                    s = scales.sigma_m0(y, i, window=sm["M0_window"])
                 elif arm == "M1":
-                    s = scales.sigma_m1(y, i)
+                    s = scales.sigma_m1(y, i, lam=sm["M1_lambda"], warmup=sm["M1_warmup"])
                 else:
-                    sig, fit = fits[arm]
+                    fit = fits[arm]
                     if not fit.converged:
-                        s = scales.sigma_m0(y, i)
+                        print(f"WARNING: {arm} did not converge for window "
+                              f"{w['window_id']}; falling back to M0 for target {dates[i]}",
+                              file=sys.stderr)
+                        s = scales.sigma_m0(y, i, window=sm["M0_window"])
                     else:
                         gjr = arm == "M3"
                         s = scales.garch_next_sigma_pct(
@@ -103,27 +143,17 @@ def run(conn, prereg: dict, run_id: str, *, skip_positive_control: bool = False)
                 q = math.log(s * s) + target * target / (s * s)
                 conn.execute(
                     "INSERT INTO walkforward_pred VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    ("SCALE", run_id, arm, dates[i - 1], dates[i], s, q, None, None,
+                    ("SCALE", run_id, arm, dates[i], dates[i], s, q, None, None,
                      target, 1))
     conn.commit()
     return {"run_id": run_id, "track": "SCALE", **summarize(conn, run_id, prereg)}
 
 
-def _diffs(conn, track, run_id, arm, base):
-    rows = conn.execute(
-        "SELECT p.target_date, p.qlike - q.qlike, p.brier - q.brier FROM walkforward_pred p "
-        "JOIN walkforward_pred q ON p.track=q.track AND p.run_id=q.run_id "
-        "AND p.target_date=q.target_date AND q.arm=? "
-        "WHERE p.track=? AND p.run_id=? AND p.arm=? ORDER BY p.target_date",
-        (base, track, run_id, arm)).fetchall()
-    col = 1 if track == "SCALE" else 2
-    return [(r[0], r[col]) for r in rows if r[col] is not None]
-
-
 def _mean_loss(conn, track, run_id, arm):
     col = "qlike" if track == "SCALE" else "brier"
     v = conn.execute(
-        f"SELECT AVG({col}) FROM walkforward_pred WHERE track=? AND run_id=? AND arm=?",
+        f"SELECT AVG({col}) FROM walkforward_pred WHERE track=? AND run_id=? AND arm=? "
+        "AND in_test_window=1",
         (track, run_id, arm)).fetchone()[0]
     return v
 
@@ -143,7 +173,8 @@ def summarize(conn, run_id: str, prereg: dict, track: str = "SCALE") -> dict:
                 f"SELECT AVG(p.{col}-q.{col}) FROM walkforward_pred p JOIN walkforward_pred q "
                 "ON p.track=q.track AND p.run_id=q.run_id AND p.target_date=q.target_date "
                 "AND q.arm=? WHERE p.track=? AND p.run_id=? AND p.arm=? "
-                "AND p.target_date BETWEEN ? AND ?",
+                "AND p.target_date BETWEEN ? AND ? "
+                "AND p.in_test_window=1 AND q.in_test_window=1",
                 (base, track, run_id, a, w["test_start"], w["test_end"])).fetchone()[0]
             if v is not None:
                 row[a] = v
@@ -154,18 +185,20 @@ def summarize(conn, run_id: str, prereg: dict, track: str = "SCALE") -> dict:
 
 
 def run_direction(conn, prereg: dict, run_id: str) -> dict:
+    _check_sourced(conn)
     dates, closes = load_closes(conn)
     idx = {d: i for i, d in enumerate(dates)}
     y = np.zeros(len(closes))
     y[1:] = closes[1:] / closes[:-1] - 1.0
+    dm = prereg["direction_model"]
     for w in prereg["windows"]:
-        ts, te = idx[w["train_start"]], idx[w["train_end"]]
-        ss, se = idx[w["test_start"]], idx[w["test_end"]]
+        ts, te = _idx_of(idx, w, "train_start"), _idx_of(idx, w, "train_end")
+        ss, se = _idx_of(idx, w, "test_start"), _idx_of(idx, w, "test_end")
         Xtr = np.array([features(closes, i) for i in range(ts + 1, te + 1)])
         ytr = (y[ts + 1:te + 1] > 0).astype(float)
         mu, sd = Xtr.mean(axis=0), Xtr.std(axis=0)
         sd[sd == 0] = 1.0
-        fit = fit_logit((Xtr - mu) / sd, ytr)
+        fit = fit_logit((Xtr - mu) / sd, ytr, lam=dm["l2_lambda"])
         conn.execute(
             "INSERT INTO walkforward_fit VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("DIRECTION", run_id, "LR8", w["window_id"], w["train_start"],
@@ -174,7 +207,8 @@ def run_direction(conn, prereg: dict, run_id: str) -> dict:
                   "sd": sd.tolist()}), 1 if fit["converged"] else 0,
              fit["n_iter"], None, ""))
         for i in range(ss, se + 1):
-            base_p = history_up_rate(closes, i)
+            base_p = history_up_rate(closes, i, window=dm["base_window"],
+                                     min_obs=dm["base_min_obs"])
             if base_p is None:
                 continue
             base_p = min(max(base_p, 1e-6), 1 - 1e-6)
@@ -186,7 +220,7 @@ def run_direction(conn, prereg: dict, run_id: str) -> dict:
             for arm, p in (("BASE", base_p), ("LR8", lr_p)):
                 conn.execute(
                     "INSERT INTO walkforward_pred VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    ("DIRECTION", run_id, arm, dates[i - 1], dates[i], None, None,
+                    ("DIRECTION", run_id, arm, dates[i], dates[i], None, None,
                      p, (p - up) ** 2, tgt, 1))
     conn.commit()
     return {"run_id": run_id, "track": "DIRECTION",
