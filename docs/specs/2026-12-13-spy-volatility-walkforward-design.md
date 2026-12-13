@@ -1,4 +1,4 @@
-# SPY 条件波动率研究：设计
+# SPY 条件尺度 + 方向研究：设计
 
 **状态：待用户批准。批准前不写研究代码。**
 
@@ -9,7 +9,7 @@
 
 > 历史信息能否持续改善 SPY **下一交易日条件尺度** $\sigma_T$ 的样本外预测质量，相对 60 日滚动标准差基线？
 
-本轮只碰尺度。方向（$p_\mathrm{up}$）、厚尾形状、h≥5 都不在范围内。
+本轮**两条轨道**（用户 2026-12-13 裁决 D8）：尺度轨（波动率估计器）与方向轨（$p_\mathrm{up}$ 相对无条件基准）。厚尾形状、h≥5、深度模型都不在范围内；两条轨各自独立预注册、独立判决，**不合并成一个分数**。
 
 ## 1. 用户裁决（权威输入，不可在本计划中改）
 
@@ -19,7 +19,10 @@
 | D2 | 历史 **15 年** | Yahoo `range=15y`，3,772 根，2011-12-12 → 2026-12-11 |
 | D3 | 训练对象 **波动率/尺度** | 只替换 $\sigma_T$ 估计器 |
 | D4 | 历史分工 **walk-forward** | 全部年份都当过一次样本外；另设盲期 |
-| D5 | 早期 NYSE 日历 **官方取证** | Wayback `nyse.com/markets/hours-calendars` 年度快照逐年转录 |
+| D5 | 早期 NYSE 日历 **官方取证** | Wayback 逐年快照转录；2011 用 legacy `nyse.com/about/newsevents/1176373643795.html`，2012–2014 用 `nyx.com/en/holidays-and-hours/nyse`，2014–2023 用 `hours-calendars` |
+| D6 | **研究库与生产账本分离** | `data/research.db`；`src/ledger/` 一行不改 |
+| D7 | 2012 Sandy 证据等级 **Tier B 可接受** | 记 `SANDY_TIER_B`，不阻断判决；理由与副作用见 §3.4 |
+| D8 | 方向轨 **做**，但只到「基线报告 + ≤8 特征逻辑回归」 | 不做梯度提升/深度模型；判决相对**历史无条件上涨概率**基线 |
 
 ## 2. 目标 / 非目标 / 反目标
 
@@ -31,7 +34,7 @@
 - top-1-only 判决：`GAIN` / `NO_GAIN` / `INSUFFICIENT_EVIDENCE`，不顺延第 2 名。
 
 **非目标**
-- 不训练方向模型；`p_up=0.5` 不动。
+- 方向轨不做树模型/深度模型/多特征搜索；特征数上限 8，且必须在预注册里逐一列出。
 - 不引入宏观、新闻、VIX、期权数据。
 - 不改 ADR 0001 方案 D 的收益公式与结算路径。
 - 不研究 h≥5、不做 Student-t / 偏度。
@@ -100,31 +103,37 @@ CREATE TABLE calendar_year_status (      -- 每年取证状态，决定该年能
 );
 
 CREATE TABLE walkforward_pred (          -- 每候选 × 每日一条，append-only
+  track TEXT NOT NULL CHECK (track IN ('SCALE','DIRECTION')),
   run_id TEXT NOT NULL,
-  arm TEXT NOT NULL CHECK (arm IN ('M0','M1','M2','M3')),
+  arm TEXT NOT NULL,                       -- SCALE: M0..M3；DIRECTION: BASE, LR8
   issue_date TEXT NOT NULL,
   target_date TEXT NOT NULL,
-  sigma REAL NOT NULL,             -- 预测标准差（>= 0）
-  qlike REAL NOT NULL,
+  sigma REAL CHECK (sigma IS NULL OR sigma > 0),   -- SCALE 轨；DIRECTION 轨为 NULL
+  qlike REAL,                      -- SCALE 轨的损失；DIRECTION 轨为 NULL
+  p_up REAL CHECK (p_up IS NULL OR (p_up > 0 AND p_up < 1)),  -- DIRECTION 轨
+  brier REAL,                      -- DIRECTION 轨的损失；SCALE 轨为 NULL
   realized_return REAL NOT NULL,
   in_test_window INTEGER NOT NULL CHECK (in_test_window IN (0,1)),
-  PRIMARY KEY (run_id, arm, target_date)
+  PRIMARY KEY (track, run_id, arm, target_date)
 );
 
 CREATE TABLE walkforward_fit (           -- 每窗口 × 每 arm 的拟合记录（参数、收敛、迭代）
+  track TEXT NOT NULL CHECK (track IN ('SCALE','DIRECTION')),
   run_id TEXT NOT NULL, arm TEXT NOT NULL, window_id TEXT NOT NULL,
   train_start TEXT, train_end TEXT, test_start TEXT, test_end TEXT,
   params_json TEXT NOT NULL, converged INTEGER NOT NULL,
   n_iter INTEGER, ll REAL, message TEXT,
-  PRIMARY KEY (run_id, arm, window_id)
+  PRIMARY KEY (track, run_id, arm, window_id)
 );
 
 CREATE TABLE verdict (
-  run_id TEXT PRIMARY KEY,
+  track TEXT NOT NULL CHECK (track IN ('SCALE','DIRECTION')),
+  run_id TEXT NOT NULL,
   prereg_sha256 TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK (verdict IN ('GAIN','NO_GAIN','INSUFFICIENT_EVIDENCE')),
-  top_arm TEXT NOT NULL,
-  qlike_diff REAL NOT NULL,        -- top - M0，<0 为改善
+  top_arm TEXT NOT NULL,        -- SCALE: M0..M3 中胜者；DIRECTION: 'LR8' 或 'BASE'
+  PRIMARY KEY (track, run_id),
+  primary_diff REAL NOT NULL,      -- 主指标差值：SCALE=QLIKE(cand)-QLIKE(M0)，DIRECTION=Brier(cand)-Brier(BASE)；<0 为改善
   ci_lo REAL NOT NULL, ci_hi REAL NOT NULL,
   eras_json TEXT NOT NULL,         -- 各测试窗/分年差值
   written_at TEXT NOT NULL
@@ -148,6 +157,7 @@ CREATE TRIGGER pred_no_delete BEFORE DELETE ON walkforward_pred
 - 每年一条 Wayback 快照 URL + 抓取时间戳 + 文件 sha256 + 转录出的 10 个休市日。
 - 页面结构为“Holiday × 年份”表，同时给两个年份（如 2015/2016）；**每一年只从覆盖该年的快照转录**，两份来源逐条等号才落库。
 - 一个年份若拿不到能覆盖它的快照 → `calendar_year_status.status='MISSING_OFFICIAL'`，该年不进 walk-forward 判决，计入 `INSUFFICIENT_EVIDENCE` 的分母。
+- 临时休市单独成一列证据等级：`calendar_year_status.note` 记 `SANDY_TIER_B`（2012）、`BUSH_TIER_A`（2018，ICE PR PDF Wayback `20251024231739`）、`CARTER_TIER_A`（2025，已有）。规则：Tier A/B 都算 `OFFICIAL`，但导出报告必须列出哪些年份含非滚动表的临时休市。
 - 接口约定：`sessions_for_year(year)` 对**任何未经取证的年份**（含 2029 及以后、以及尚未取证的 2011–2023）返回 `None`，`year_status(year)` 返回 `MISSING_OFFICIAL`。未取证 ≠ 可派生，也不抛错。
 - 2011–2026 全年的 `工作日 − 休市日` 必须与 Yahoo bar 集**双向等号**（当年 bar 完整时），否则导入失败。这是 2025-01-09 教训的直接推广。
 - 2026 年当前不完整（数据止于 12-11），只做单向 `bars ⊆ sessions`。
@@ -195,6 +205,16 @@ M2/M3 的 GARCH 收益尺度：使用**百分比收益** $100\cdot Y_t$（$Y$ �
 - 各测试窗拼成 walk-forward 曲线；报告分年 QLIKE 差值（arm − M0）。
 - 2011–2026 共约 3,772 − 253 = 3,519 个候选日；约 14 个测试窗。
 
+### 3.4 2012 年 Sandy 两天的证据等级
+
+2012-10-29 / 10-30 NYSE 全market关闭，滚动假日表**从不收录**这类临时休市（与 2025-01-09 同一失败模式）。侦察结果：
+
+- NYSE 原始休市公告：`nyx.com` / `nyse.com/press/2012/10/…` 在 CDX 中**无任何抓取**。
+- 可用的一手材料：Euronext 官方 PR《NYSE Euronext announces trading volumes for October 2012》（Wayback `20220816134905`），正文写明「October 2012 Volumes Impacted by Market Closure in U.S.」——**间接印证闭市发生过，但不给日期**。
+- 日期侧的独立校验：2012 年 NYSE 官方交易日总数 **250**；若不含 Sandy 两天则为 252。Yahoo 2012 年 SPY 会话集实测 250 根。两者一致 ⇒ 闭市确实发生了两天。
+
+用户裁决（D7）：接受 Tier B。档案标记 `SANDY_TIER_B`，写进 prereg 的 `calendar_evidence` 字段，判决照常进行。若日后找到一手公告，只新增 provenance 行，**不改判决**。
+
 ### 4.5 统计门（预注册）
 
 - 统计对象：每个测试日的 $d_T=L^{\mathrm{arm}}_T-L^{M0}_T$（越小越好）。
@@ -204,6 +224,42 @@ M2/M3 的 GARCH 收益尺度：使用**百分比收益** $100\cdot Y_t$（$Y$ �
 - 排序：**只按 walk-forward 全测试期的 QLIKE 均值**（并列按臂名字母序）。
 - top-1 不过 → `NO_GAIN`；不许换第 2 名。
 - `INSUFFICIENT_EVIDENCE`：`MISSING_OFFICIAL` 年份覆盖的测试日 > 测试日总数 20%，或 M2/M3 正控失败。
+
+### 4.5b 方向轨（独立预注册、独立判决）
+
+**对象**：$p_T=P(Y_T>0\mid\mathcal F_T)$，$Y_T=C_T/C_{E(T)}-1$。输出 $\hat p_T\in(0,1)$。
+
+**必须击败的基线**（不是 0.5）：
+
+$$p^{\mathrm{base}}_T=\text{截至 }E(T)\text{ 的历史上涨比例，用前 250 个交易日的滚动（热身期用扩张窗口）}$$
+
+理由：SPY 长期上涨比例约 54%，恒预测 0.54 的 Brier 已经优于 0.5；只击败 0.5 没有意义。
+
+**候选模型**（预注册，唯一一条）：
+
+- 逻辑回归 + L2（$\lambda=1.0$，截距不罚），特征**恰好 8 个**，全部只用 $\le E(T)$ 的收盘：
+  1. 前 1 日收益 $r_{T-1}$
+  2. 前 5 日收益 $r_{T-1}^{(5)}$
+  3. 前 21 日收益 $r_{T-1}^{(21)}$
+  4. 前 5 日收益的符号 × 20 日实际波动（交互项）
+  5. 60 日实际波动的对数 $\log\hat\sigma_{60}$
+  6. 5 日实现波动的对数 $/\log\hat\sigma_{60}$（波动比）
+  7. 收盘价高于 200 日均线的指示（0/1）
+  8. 前 21 日收益的偏度（用总体三阶矩）
+- 训练：只在训练窗内拟合；特征标准化用**训练窗**均值/标准差，测试窗只用该统计量。
+
+**主损失与门**：
+
+- 主指标 Brier；辅：对数损失、校准斜率（logistic 回归 $y\sim\hat p$ 的系数）、分年命中率。
+- 主门：$\overline{\mathrm{Brier}}^{\mathrm{cand}}<\overline{\mathrm{Brier}}^{\mathrm{base}}$ 且 bootstrap（同 §4.5 参数）95% 上分位 < 0。
+- 次门：**校准斜率 ∈ [0.5, 1.5]**（否则概率不可用，只算排序信息）。
+- 方向轨判决独立写入 `verdict` 表（同一 schema，`track` 列区分）。
+
+**窗口**：与尺度轨同一组 10 个窗口（同一 `windows` 数组），保证两轨结论可直接对照。
+
+### 4.5c 方向轨的已知功效上限
+
+15 年 h=1 方向检验的独立点约 3,519 个；若真实改善是 Brier −0.002（对 0.2484 而言约 0.8%），配对检验的 95% 置信区间半宽约 0.003——**这一轮只能分辨「明显改善」与「无改善」，不能分辨「微弱改善」**。写进导出报告的结论段，防止把 NO_GAIN 读成「无预测力」。
 
 ### 4.6 盲期前瞻
 

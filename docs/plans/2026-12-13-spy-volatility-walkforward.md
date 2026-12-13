@@ -1,10 +1,10 @@
-# SPY 条件尺度 walk-forward 研究 Implementation Plan
+# SPY 条件尺度 + 方向 walk-forward 研究 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 SPY 15 年日线上，用预注册的 walk-forward 协议比较四个条件尺度估计器（σ̂₆₀ / EWMA / GARCH(1,1) / GJR-GARCH），以 QLIKE 为准，给出 top-1-only 的可复算判决。
+**Goal:** 在 SPY 15 年日线上，用同一组预注册 walk-forward 窗口跑两条独立轨道：尺度轨（σ̂₆₀ / EWMA / GARCH / GJR，QLIKE 判决）与方向轨（滚动历史上涨比例基线 vs 8 特征 L2 逻辑回归，Brier 判决），各自 top-1-only 出可复算判决。
 
-**Architecture:** 研究侧完全独立于生产账本：原始 Yahoo payload 落盘 → `data/research.db` 三张数据表（bars_raw / 日历 provenance / 年度取证状态）+ 三张研究表（walkforward_pred / walkforward_fit / verdict）→ 四臂估计器 → walk-forward 运行器 → 独立复算门。生产 `data/ledger.db` 与 `src/ledger/` 只被读取（复用 `calendar.py` 的年份结构约定），不改一行。
+**Architecture:** 研究侧完全独立于生产账本：原始 Yahoo payload 落盘 → `data/research.db` 三张数据表（bars_raw / 日历 provenance / 年度取证状态）+ 三张研究表（walkforward_pred / walkforward_fit / verdict，均带 `track` 列）→ 尺度四臂 + 方向两臂 → walk-forward 运行器 → 双轨判定与独立复算门。生产 `data/ledger.db` 与 `src/ledger/` 只被读取（复用 `calendar.py` 的年份结构约定），不改一行。
 
 **Tech Stack:** Python 3.13 标准库 + numpy 2.x（已装）；pytest；SQLite。无新增依赖。
 
@@ -20,6 +20,9 @@
 - 全部预注册值（窗口 1000/250/250、预热 253、bootstrap 块长 20、10,000 次、种子 `20261213`、门 $\bar d<0$ 且 95% 上分位 < 0）不得在运行后改。
 - 依赖：仅标准库 + numpy + pytest。不得引入 scipy / arch / pandas。
 - 任何“未取到官方日历的年份”必须标 `MISSING_OFFICIAL`，不得用派生值冒充。
+- 2012 Sandy 两天记 `SANDY_TIER_B`（用户裁决 D7）：接受 Tier B 证据，不阻断判决。
+- 方向轨特征**恰好 8 个**，顺序与定义照抄 spec §4.5b；不得增删或在运行后改动。
+- 方向轨判决只与**滚动历史上涨比例基线**比，不与 0.5 比。
 
 ## Review Focus
 
@@ -54,19 +57,25 @@ def test_schema_tables_and_triggers(tmp_path):
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"bars_raw", "session_calendar_sourced", "calendar_year_status",
             "walkforward_pred", "walkforward_fit", "verdict"} <= names
+    for t in ("walkforward_pred", "walkforward_fit", "verdict"):
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({t})")}
+        assert "track" in cols, t
     assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 def test_verdict_is_single_write(tmp_path):
     conn = open_research(tmp_path / "r.db")
-    conn.execute("INSERT INTO verdict VALUES ('run1','h','NO_GAIN','M2',0.01,0.0,0.02,'{}','2026-12-13T00:00:00Z')")
+    conn.execute("INSERT INTO verdict VALUES ('SCALE','run1','h','NO_GAIN','M2',0.01,0.0,0.02,'{}','2026-12-13T00:00:00Z')")
     with pytest.raises(sqlite3.IntegrityError, match="single-write"):
         conn.execute("UPDATE verdict SET verdict='GAIN' WHERE run_id='run1'")
     with pytest.raises(sqlite3.IntegrityError, match="single-write"):
         conn.execute("DELETE FROM verdict WHERE run_id='run1'")
+    # 两轨可以各写一条同 run_id 的判决
+    conn.execute("INSERT INTO verdict VALUES ('DIRECTION','run1','h2','NO_GAIN','BASE',0.0003,-0.001,0.002,'{}','2026-12-13T00:00:00Z')")
 
 def test_pred_is_append_only(tmp_path):
     conn = open_research(tmp_path / "r.db")
-    conn.execute("INSERT INTO walkforward_pred VALUES ('run1','M0','2020-01-02','2020-01-02',0.01,0.5,0.01,1)")
+    conn.execute("INSERT INTO walkforward_pred VALUES ('SCALE','run1','M0','2020-01-02','2020-01-02',0.01,0.5,NULL,NULL,0.01,1)")
+    conn.execute("INSERT INTO walkforward_pred VALUES ('DIRECTION','run1','LR8','2020-01-02','2020-01-02',NULL,NULL,0.53,0.2209,0.01,1)")
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         conn.execute("UPDATE walkforward_pred SET sigma=1.0")
 ```
@@ -265,11 +274,44 @@ git commit -m "feat(research): historical NYSE holiday table with explicit MISSI
 
 - [ ] **Step 1: 取证（人工，写入 md）**
 
-对每年 2011–2023：从 `http://web.archive.org/cdx/search/cdx?url=nyse.com/markets/hours-calendars&fl=timestamp&filter=statuscode:200&from=<year>&to=<year+1>` 选一个**页面正文含该年两列表格**的快照，`curl` 落盘到 `docs/research/nyse/hours-calendars-wayback-<ts>.html`，记 sha256，再从正文表格逐行转录 10 个休市日到 md。
+侦察已完成，**逐年快照清单**（全部经 Wayback CDX 核实存在）：
+
+| 年 | 源 | Wayback 时间戳 |
+|---|---|---|
+| 2011 | `nyse.com/about/newsevents/1176373643795.html`（列 2011/2012/2013） | `20110628080544` |
+| 2012–2014 | `nyx.com/en/holidays-and-hours/nyse` | `20120407071631`（另 `20130112011015` 交叉） |
+| 2014 | `nyse.com/markets/hours-calendars`（列 2014/2015） | `20141124052340` |
+| 2015 | 同上（列 2015/2016） | `20150412073024` |
+| 2016 | 同上（列 2016/2017） | `20160605000702` |
+| 2017 | 同上（列 2017/2018/2019） | `20170802021510` |
+| 2018 | 同上（列 2018/2019/2020） | `20181003172548` |
+| 2019 | 同上（列 2019/2020/2021） | `20190721110639` |
+| 2020 | 同上（列 2020/2021/2022） | `20200307132409` |
+| 2021 | 同上（列 2021/2022/2023） | `20211206135816` |
+| 2022 | 同上（列 2022/2023/2024） | `20220303220146` |
+| 2023 | 同上（列 2023/2024/2025） | `20230305220824` |
+
+注意：`hours-calendars` 的 **2014-08-22 与 2014-10-07 抓取没有正文表格**（内容由 JS 注入），2014 必须用 `20141124052340`。
+
+临时休市（滚动表永不收录）：
+
+| 日期 | 来源 | 归档 |
+|---|---|---|
+| 2012-10-29/30 Sandy | Euronext PR《trading volumes for October 2012》 | Wayback `20220816134905`；等级 **Tier B**（用户裁决 D7） |
+| 2018-12-05 Bush 国葬 | ICE PR PDF | Wayback `20251024231739`；Tier A |
+
+`curl` 每份落盘到 `docs/research/nyse/<name>-wayback-<ts>.html`，记 sha256，再从正文表格逐行转录到 md（每行注明来自哪份快照）。
 
 - [ ] **Step 2: 写失败测试**
 
 ```python
+def test_sandy_marked_tier_b_not_missing(tmp_path):
+    conn = open_research(tmp_path / "r.db")
+    _seed_2012_bars(conn)                       # 250 根真实 2012 会话
+    record_calendar(conn, 2012, _sessions_2012_incl_sandy(), "u", "20220816134905", "sha")
+    row = conn.execute("SELECT status, note FROM calendar_year_status WHERE year=2012").fetchone()
+    assert row == ("OFFICIAL", "SANDY_TIER_B")
+
 def test_cross_check_rejects_ghost_session(tmp_path):
     conn = open_research(tmp_path / "r.db")
     sessions = ["2019-06-03", "2019-06-04"]
@@ -487,7 +529,7 @@ git commit -m "feat(research): walk-forward runner with look-ahead and fallback 
 
 **Interfaces:**
 - Produces: `block_bootstrap_ci(d: np.ndarray, block_mean=20, n=10000, seed=20261213) -> tuple[float, float]`（stationary bootstrap）
-- Produces: `decide(conn, run_id, prereg) -> dict(verdict, top_arm, qlike_diff, ci_lo, ci_hi, eras_json)`
+- Produces: `decide(conn, run_id, prereg, track="SCALE") -> dict(verdict, top_arm, primary_diff, ci_lo, ci_hi, eras_json)`；`track="DIRECTION"` 时主指标换成 Brier 差、比较对象是 `BASE` 臂
 - Produces: `tools/verify_vol_research.py`：只读 `research.db`，从 `walkforward_pred` 重算 QLIKE 均值与 CI，与 `verdict` 行比对；任何不一致 exit 1
 
 - [ ] **Step 1: 写失败测试**
@@ -511,10 +553,15 @@ def test_insufficient_when_unevidenced_years_dominate():
     conn = _db_with_diffs(tmp_path, m2_minus_m0=-0.02, missing_years_frac=0.30)
     assert decide(conn, "runX", PREREG)["verdict"] == "INSUFFICIENT_EVIDENCE"
 
+def test_direction_decide_compares_to_base():
+    conn = _db_with_direction(tmp_path, lr8_minus_base=-0.002)
+    r = decide(conn, "dX", PREREG, track="DIRECTION")
+    assert r["top_arm"] == "LR8" and r["verdict"] == "GAIN"
+
 def test_verifier_detects_tampered_verdict(tmp_path):
     conn = _db_with_diffs(tmp_path, m2_minus_m0=-0.02)
     decide(conn, "runX", PREREG)
-    conn.execute("UPDATE verdict SET qlike_diff=0.99 WHERE run_id='runX'")   # 触发器会拒
+    conn.execute("UPDATE verdict SET primary_diff=0.99 WHERE track='SCALE' AND run_id='runX'")   # 触发器会拒
 ```
 
 > 注：第 5 个测试改为断言 UPDATE 抛 `sqlite3.IntegrityError`，并另写一个测试：手工 `INSERT` 一条与重算不符的 verdict（用独立 conn + `DROP TRIGGER` 的副本库），验证 `verify_vol_research.py` 返回非 0。
@@ -539,6 +586,123 @@ git commit -m "feat(research): top-1 verdict, stationary bootstrap CI, independe
 
 ---
 
+### Task 7b: 方向轨特征与逻辑回归
+
+**Review:** per-task — look-ahead in feature construction
+
+**Files:**
+- Create: `src/research/direction.py`
+- Test: `tests/research/test_direction.py`
+
+**Interfaces:**
+- Consumes: `bars_raw` 的 `c` 序列（升序、无缺口）
+- Produces: `features(closes: np.ndarray, i: int) -> np.ndarray`（长度恒为 8，顺序照抄 spec §4.5b；只用下标 `< i` 的收盘）
+- Produces: `fit_logit(X: np.ndarray, y: np.ndarray, lam: float = 1.0) -> dict(w: np.ndarray, b: float, converged: bool, n_iter: int)`（截距不罚；Newton/IRLS，最多 100 次）
+- Produces: `predict(fit: dict, X: np.ndarray) -> np.ndarray`
+- Produces: `history_up_rate(closes, i, window: int = 250) -> float`（用 `< i` 的日收益；不足 250 时扩张窗口，至少 20 个；不足 20 返回 `None`）
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_features_use_only_past():
+    c = np.r_[np.linspace(100, 200, 300), np.full(50, 999.0)]   # 未来价格被污染
+    assert np.allclose(features(c, 300), features(c, 300))       # 与自身一致
+    c2 = c.copy(); c2[300:] = 1.0
+    assert np.allclose(features(c, 300), features(c2, 300))      # 未来不影响过去
+
+def test_features_length_and_finiteness():
+    f = features(np.linspace(100, 200, 400), 300)
+    assert f.shape == (8,) and np.all(np.isfinite(f))
+
+def test_logit_recovers_separable_signal():
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(4000, 8))
+    y = (X[:, 0] + 0.5 * rng.normal(size=4000) > 0).astype(float)
+    fit = fit_logit(X, y)
+    assert fit["converged"] and fit["w"][0] > 0.5
+
+def test_history_up_rate_warmup():
+    assert history_up_rate(np.linspace(1, 2, 30), 10) is None      # <20 个收益
+    assert 0.0 <= history_up_rate(np.linspace(1, 2, 300), 250) <= 1.0
+```
+
+- [ ] **Step 2: 跑测试确认失败** → `ImportError`
+
+- [ ] **Step 3: 实现 `src/research/direction.py`**
+
+`features` 内部先 `r = np.diff(np.log(closes[:i]))`，再按 spec 定义取各窗口；**禁止**对全序列做 `np.diff` 后切片（会引入未来）。`fit_logit` 目标 $	frac12\|w\|^2\lambda + \sum \log(1+e^{-y_i x_i\cdot w})$ 用 IRLS，`y ∈ {0,1}`。
+
+- [ ] **Step 4: 跑测试** → 4 passed
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add src/research/direction.py tests/research/test_direction.py
+git commit -m "feat(research): direction features and L2 logistic fit (past-only, 8 features)"
+```
+
+---
+
+### Task 7c: 方向轨 walk-forward
+
+**Review:** per-task — look-ahead correctness
+
+**Files:**
+- Modify: `tools/run_walkforward.py`（新增 `--track DIRECTION`）
+- Test: `tests/research/test_walkforward_direction.py`
+
+**Interfaces:**
+- Consumes: `direction.*`, `verdict.block_bootstrap_ci`, 同一 `prereg["windows"]`
+- Produces: `run_direction(conn, prereg, run_id) -> dict`：逐日写 `walkforward_pred(track='DIRECTION')` 两臂 —— `BASE`（滚动历史上涨比例，`sigma/qlike` 为 NULL）与 `LR8`（逻辑回归，`p_up/brier` 有值）；逐窗口写 `walkforward_fit(track='DIRECTION', arm='LR8')`。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_future_prices_do_not_change_direction_predictions():
+    conn = _seeded_db(tmp_path)
+    run_direction(conn, PREREG, "dA")
+    _shuffle_prices_after(conn, "2024-01-01", factor=3.0)
+    conn2 = _reopen(tmp_path)
+    run_direction(conn2, PREREG, "dB")
+    rows = lambda r: conn2.execute(
+        "SELECT arm,target_date,p_up FROM walkforward_pred WHERE track='DIRECTION'"
+        " AND run_id=? AND target_date<'2024-01-01' ORDER BY arm,target_date", (r,)).fetchall()
+    assert rows("dA") == rows("dB")
+
+def test_base_predicts_rolling_up_rate_not_half():
+    conn = _seeded_db(tmp_path, drift=+0.0010)      # 构造明显上涨序列
+    run_direction(conn, PREREG, "dC")
+    p = [r[0] for r in conn.execute(
+        "SELECT p_up FROM walkforward_pred WHERE track='DIRECTION' AND arm='BASE' "
+        "AND run_id='dC' AND in_test_window=1")]
+    assert len(p) > 0 and min(p) > 0.5             # 不是 0.5，也不是 0.5 常数
+
+def test_only_two_arms_written():
+    arms = {r[0] for r in conn.execute(
+        "SELECT DISTINCT arm FROM walkforward_pred WHERE track='DIRECTION'")}
+    assert arms == {"BASE", "LR8"}
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+- [ ] **Step 3: 实现**
+
+`BASE` 与 `LR8` 都用 `features`/`history_up_rate` 的过去切片；`LR8` 标准化统计量只取训练窗。收敛失败（`converged=False`）→ 该窗口 `LR8` 回退 `BASE` 并记录，与尺度轨同规则。
+
+- [ ] **Step 4: 跑测试 + 真实运行**
+
+Run: `pytest tests/research/test_walkforward_direction.py -v` → 3 passed
+Run: `python3 tools/run_walkforward.py --track DIRECTION --run-id d20261213` → 打印两臂 Brier
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add tools/run_walkforward.py tests/research/test_walkforward_direction.py
+git commit -m "feat(research): direction walk-forward (rolling up-rate baseline vs LR8)"
+```
+
+---
+
 ### Task 9: 研究 README 与生产库隔离断言
 
 **Files:**
@@ -546,7 +710,7 @@ git commit -m "feat(research): top-1 verdict, stationary bootstrap CI, independe
 - Test: `tests/research/test_isolation.py`
 
 **Interfaces:**
-- Produces: 文档记录 payload sha256、bars 数、窗口表、各臂参数、verdict、限制声明（无 2008、分红入收益、`MISSING_OFFICIAL` 年份）。
+- Produces: 文档记录 payload sha256、bars 数、窗口表、**尺度轨与方向轨各自的参数与 verdict**、日历证据等级（含 `SANDY_TIER_B` / `BUSH_TIER_A`）、限制声明（无 2008、分红入收益、2011–2013 取证结果）。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -580,6 +744,7 @@ git commit -m "docs(research): SPY history provenance and research/production is
 ## Self-Review
 
 - **Spec coverage**：§3.1 价格口径→T2；§3.2 研究库→T1；§3.3 日历取证→T3/T4；§4.1 损失→T8；§4.2 四臂→T5；§4.3 GARCH 规范与正控→T5；§4.4 窗口→T6；§4.5 统计门→T8；§4.6 盲期→文档（T9 README），不实现代码（盲期数据尚不存在）。§5 可复算→T6/T8/T9。
-- **Review marks**：T1（persisted format）、T5（数值优化承载）、T7（前视）已标。
+- **Review marks**：T1（persisted format）、T5（数值优化承载）、T7（前视）、T7b（特征前视）、T7c（前视）已标。
 - **类型一致性**：`FitResult` 字段 `params/converged/n_iter/ll/message` 在 T5 定义、T7 消费；`open_research` 签名 T1 定义、T2–T9 消费。
-- **比例**：9 个任务，每个 1–2 个测试 + 实现 + 提交。
+- **比例**：11 个任务，每个 1–4 个测试 + 实现 + 提交。
+- **两轨隔离**：尺度轨与方向轨不共享任何损失函数与判决代码（只共享窗口数组与 bootstrap 工具）；`verdict` 以 `(track, run_id)` 为键，互不覆盖。
