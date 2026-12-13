@@ -132,11 +132,11 @@ CREATE TABLE verdict (
   prereg_sha256 TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK (verdict IN ('GAIN','NO_GAIN','INSUFFICIENT_EVIDENCE')),
   top_arm TEXT NOT NULL,        -- SCALE: M0..M3 中胜者；DIRECTION: 'LR8' 或 'BASE'
-  PRIMARY KEY (track, run_id),
   primary_diff REAL NOT NULL,      -- 主指标差值：SCALE=QLIKE(cand)-QLIKE(M0)，DIRECTION=Brier(cand)-Brier(BASE)；<0 为改善
   ci_lo REAL NOT NULL, ci_hi REAL NOT NULL,
   eras_json TEXT NOT NULL,         -- 各测试窗/分年差值
-  written_at TEXT NOT NULL
+  written_at TEXT NOT NULL,
+  PRIMARY KEY (track, run_id)
 );
 
 -- 判决只允许写一次：UPDATE/DELETE 都被拒
