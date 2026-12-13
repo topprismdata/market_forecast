@@ -117,3 +117,20 @@ def test_garch_sigma_path_shape_and_positive():
     path = garch_sigma_path(r_pct, fit.params, gjr=False)
     assert path.shape == r_pct.shape
     assert np.all(path > 0)
+
+def test_one_step_forecast_reacts_to_final_shock():
+    """单位回归测试：一步预测必须吃到最后一日冲击（百分数尺度）。
+
+    若误把原始收益(0.05)代进 ARCH 项，sigma_next 会退化成平滑滤波值，
+    -5% 收尾的 GJR 预测不会显著高于对称 GARCH。"""
+    from research.scales import garch_next_sigma_pct  # noqa: F401
+    rng = np.random.default_rng(11)
+    r = rng.normal(0, 0.01, 1200)
+    s_sym_flat, _ = sigma_m2_or_m3(r, None, False)
+    r[-1] = -0.05
+    s_sym, _ = sigma_m2_or_m3(r, None, False)
+    s_gjr, fit = sigma_m2_or_m3(r, None, True)
+    assert fit.converged
+    assert s_sym / s_sym_flat > 1.05          # 大冲击必须抬高下一步 sigma
+    assert s_gjr / s_sym > 1.05               # GJR 杠杆项额外抬高
+    assert 0.005 < s_gjr < 0.10               # 仍在原始收益量级

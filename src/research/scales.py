@@ -292,12 +292,24 @@ def sigma_m2_or_m3(y_train: np.ndarray, y_forecast_next, gjr: bool) -> tuple:
     fit = fit_garch(100.0 * y, gjr=gjr)
     if not fit.converged:
         return sigma_m0(y, y.size), fit
-    path = garch_sigma_path(100.0 * y, fit.params, gjr=gjr)
-    # 一步预测：用最后一个训练观测把递归再推进一步（不使用预测日收益）
-    omega, alpha, beta, gamma = fit.params["w"], fit.params["a"], \
-        fit.params["b"], fit.params.get("g", 0.0) if gjr else 0.0
-    last = float(y[-1])
+    s_pct = garch_next_sigma_pct(100.0 * y, fit.params, gjr=gjr)
+    return s_pct / 100.0, fit
+
+
+def garch_next_sigma_pct(returns_pct: np.ndarray, params: dict,
+                         gjr: bool = False) -> float:
+    """一步超前条件标准差（百分比收益单位）。
+
+    单位铁律：`params` 与 `returns_pct` 都是百分数，ARCH/GJR 项必须用
+    `(100*y)^2` 量级——若误用原始收益（0.01 量级），冲击项会被压小 10^4，
+    预测退化成平滑的滤波值。
+    """
+    r = np.asarray(returns_pct, dtype=float)
+    path = garch_sigma_path(r, params, gjr=gjr)
+    omega, alpha, beta = params["w"], params["a"], params["b"]
+    gamma = params.get("g", 0.0) if gjr else 0.0
+    last = float(r[-1])
     s2_next = omega + alpha * last * last + beta * path[-1] ** 2
     if gjr and last < 0.0:
         s2_next += gamma * last * last
-    return math.sqrt(s2_next) / 100.0, fit
+    return math.sqrt(s2_next)
