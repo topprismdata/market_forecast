@@ -64,7 +64,8 @@ def date_of(i: int) -> str:
 
 
 def fc(days, idx: int = 10, horizon="H_CLOSE_1", family="DAILY_PRE", model="m1",
-       issued=None, tgt_idx=None, revision_of=None, reason=None, p_up=0.55):
+       issued=None, tgt_idx=None, revision_of=None, reason=None, p_up=0.55,
+       is_production=1):
     tgt_idx = idx + 1 if tgt_idx is None else tgt_idx
     return Forecast(
         asset_id=ASSET, layer="MACRO", horizon_id=horizon,
@@ -73,7 +74,7 @@ def fc(days, idx: int = 10, horizon="H_CLOSE_1", family="DAILY_PRE", model="m1",
         issued_at=issued or f"{date_of(idx)}T07:00:00-05:00",
         p_up=p_up, quantiles=(-0.02, -0.01, 0.0, 0.01, 0.02),
         model_hash="mh", protocol_hash="ph", input_hash="ih",
-        revision_of=revision_of, revision_reason=reason,
+        revision_of=revision_of, revision_reason=reason, is_production=is_production,
     )
 
 
@@ -86,11 +87,42 @@ def test_t1_duplicate_publish_rejected(conn):
     assert conn.execute("SELECT COUNT(*) FROM forecast_ledger").fetchone()[0] == 1
 
 
-def test_t1_control_different_model_allowed(conn):
+def test_t1_control_shadow_model_allowed(conn):
+    """影子模型（is_production=0）不受正式预测唯一索引约束，可并存。"""
     days = seed(conn)
     insert_forecast(conn, fc(days))
-    insert_forecast(conn, fc(days, model="shadow"))
+    insert_forecast(conn, fc(days, model="shadow", is_production=0))
     assert conn.execute("SELECT COUNT(*) FROM forecast_ledger").fetchone()[0] == 2
+
+
+def test_t1_production_duplicate_different_model_rejected(conn):
+    """正式预测同一目标同一族只允许一条——换 model_id 不能绕过。"""
+    days = seed(conn)
+    insert_forecast(conn, fc(days, model="m1"))
+    with pytest.raises(LedgerError, match="UNIQUE|unique"):
+        insert_forecast(conn, fc(days, model="m2"))
+    assert conn.execute("SELECT COUNT(*) FROM forecast_ledger").fetchone()[0] == 1
+
+
+def test_t1_shadow_does_not_pollute_production_score(conn):
+    days = seed(conn)
+    insert_forecast(conn, fc(days, model="m1", p_up=0.9))
+    insert_forecast(conn, fc(days, model="shadow", is_production=0, p_up=0.99))
+    record_outcome(conn, ASSET, "H_CLOSE_1", days[11], f"{days[11]}T21:05:00+00:00")
+    prod = score(conn, "DAILY_PRE")
+    assert prod["n"] == 1
+    assert prod["brier"] == pytest.approx((0.9 - 1.0) ** 2)  # 只算正式模型
+    both = score(conn, "DAILY_PRE", include_shadow=True)
+    assert both["n"] == 2
+    assert both["brier"] == pytest.approx(((0.9 - 1.0) ** 2 + (0.99 - 1.0) ** 2) / 2)
+    assert both["brier"] < prod["brier"]  # 影子更准也不许动正式分母
+
+
+def test_is_production_check_rejects_other_values(conn):
+    days = seed(conn)
+    with pytest.raises(LedgerError, match="CHECK"):
+        insert_forecast(conn, fc(days, is_production=2))
+    assert conn.execute("SELECT COUNT(*) FROM forecast_ledger").fetchone()[0] == 0
 
 
 # ---------------- T2 篡改已发布预测 ----------------

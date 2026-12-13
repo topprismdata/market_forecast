@@ -104,6 +104,7 @@ class Forecast:
     input_hash: str
     revision_of: str | None = None
     revision_reason: str | None = None
+    is_production: int = 1  # 1=正式评分；0=影子（不进正式评分，除非显式 include_shadow=True）
 
     @property
     def target_key(self) -> str:
@@ -123,6 +124,7 @@ class Forecast:
                 "input_hash": self.input_hash,
                 "revision_of": self.revision_of,
                 "revision_reason": self.revision_reason,
+                "is_production": self.is_production,
             }
         )
 
@@ -185,13 +187,14 @@ def insert_forecast(conn: sqlite3.Connection, f: Forecast) -> str:
             conn,
             """INSERT INTO forecast_ledger(forecast_id, asset_id, layer, horizon_id, target_key,
                  target_date, batch_id, forecast_family, model_id, revision_of, revision_reason,
-                 issued_at, p_up, q10, q25, q50, q75, q90, model_hash, protocol_hash, input_hash,
-                 forecast_hash, prev_hash)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 is_production, issued_at, p_up, q10, q25, q50, q75, q90, model_hash,
+                 protocol_hash, input_hash, forecast_hash, prev_hash)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 fid, f.asset_id, f.layer, f.horizon_id, f.target_key, f.target_date, f.batch_id,
-                f.forecast_family, f.model_id, f.revision_of, f.revision_reason, f.issued_at,
-                f.p_up, *f.quantiles, f.model_hash, f.protocol_hash, f.input_hash, fhash, head,
+                f.forecast_family, f.model_id, f.revision_of, f.revision_reason, f.is_production,
+                f.issued_at, f.p_up, *f.quantiles, f.model_hash, f.protocol_hash, f.input_hash,
+                fhash, head,
             ),
         )
         # revision_of 必须指向同一 target_key + 同一 family（滚动预测不可冒充修正）
@@ -294,8 +297,13 @@ def expected_sessions(conn: sqlite3.Connection, asset_id: str, after: str, h: in
     return [r[0] for r in rows]
 
 
-def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | None = None) -> dict:
-    """按预测族评分。EVENT_POST 与 DAILY_PRE 永不合并（计划 §3）。"""
+def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | None = None,
+          include_shadow: bool = False) -> dict:
+    """按预测族评分。EVENT_POST 与 DAILY_PRE 永不合并（计划 §3）。
+
+    默认只统计正式预测（is_production=1）；影子模型必须显式 include_shadow=True 才参与，
+    防止影子模型污染正式评分分母。
+    """
     if family not in FAMILIES:
         raise LedgerError(f"unknown family {family}")
     sql = (
@@ -304,6 +312,8 @@ def score(conn: sqlite3.Connection, family: str = "DAILY_PRE", model_id: str | N
         "WHERE f.forecast_family = ?"
     )
     params: list = [family]
+    if not include_shadow:
+        sql += " AND f.is_production = 1"
     if model_id:
         sql += " AND f.model_id = ?"
         params.append(model_id)

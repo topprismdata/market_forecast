@@ -1,4 +1,4 @@
--- market_forecast ledger schema v0.1
+-- market_forecast ledger schema v0.2
 -- 冻结依据：docs/plans/2026-12-13-multihorizon-ledger.md
 -- 约束在 SQLite 层执行：唯一键、外键、CHECK、不可变触发器、单链头。
 -- 迁移方式：每次 PRAGMA user_version 递增，禁止就地 ALTER 绕过本文件。
@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS forecast_ledger (
   model_id        TEXT NOT NULL,                 -- 生产/影子/对照模型各自独立 id
   revision_of     TEXT REFERENCES forecast_ledger(forecast_id),
   revision_reason TEXT,
+  is_production   INTEGER NOT NULL CHECK(is_production IN (0,1)),  -- 1=正式，0=影子（影子不得污染正式评分）
   issued_at       TEXT NOT NULL,                 -- ISO8601，带时区
   p_up            REAL NOT NULL,
   q10 REAL NOT NULL, q25 REAL NOT NULL, q50 REAL NOT NULL,
@@ -47,10 +48,11 @@ CREATE TABLE IF NOT EXISTS forecast_ledger (
   CHECK (revision_of IS NULL OR revision_of <> forecast_id)
 );
 
--- 同一目标同一预测族同一模型只允许一条正式预测（revision 是不同 model_id 或必带 revision_of）
-CREATE UNIQUE INDEX IF NOT EXISTS ux_forecast_target
-  ON forecast_ledger(target_key, forecast_family, model_id)
-  WHERE revision_of IS NULL;
+-- 同一目标同一预测族只允许一条正式预测（is_production=1）；影子模型（is_production=0）不受此限，
+-- 但默认评分只统计正式预测（score 的 include_shadow 门）。
+CREATE UNIQUE INDEX IF NOT EXISTS ux_production_forecast_target
+  ON forecast_ledger(target_key, forecast_family)
+  WHERE is_production = 1 AND revision_of IS NULL;
 
 -- 修订：同一目标同一预测族下，同一 model_id 最多一条 revision
 CREATE UNIQUE INDEX IF NOT EXISTS ux_forecast_revision
