@@ -35,3 +35,5 @@
 
 - `docs/plans/2026-12-13-multihorizon-ledger.md` — 多层多 horizon 账本计划（待用户批准后开工）
 - `docs/research/` — GPT 研究原文（不可编辑的输入事实，不作为实现依据）
+- `docs/research/2026-12-14-belief-selfaudit.md` — 信念层判断的五轮自审 + 收盘对照口径（非研究判决）
+- `docs/research/belief-record-2026-12-14.json` — 冻结件：`tools/belief_record.py freeze` 产出，收盘后用 `score` 判分
