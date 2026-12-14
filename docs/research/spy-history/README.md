@@ -125,6 +125,11 @@ python3 tools/verify_vol_research.py --run-id rXXXX_dir   --track DIRECTION
 `--artifact-dir` 可覆盖目录）。`verdict` 行不存在 → 打印 MISSING、exit 1，不写工件；
 比对不符 → 打印 MISMATCH、exit 1，工件仍落盘供取证。
 
+CI（`.github/workflows/research-gate.yml`）在每次 push 上复现同一链条：从已提交
+payload 重建研究库 → 双轨运行 → 两条复算门 → 工件与已提交版本逐字段比对
+（float 相对容差 1e-9）→ 两条负控（删空日历取证行须触发 M4 门；篡改 verdict 行
+须被复算门拒），由 `tools/ci_research_gate.py` 执行。
+
 ## 6. 复现注意
 
 - 研究库 `data/research.db` 与 payload 均 **gitignored**（`*.db`），只提交脚本、测试、
