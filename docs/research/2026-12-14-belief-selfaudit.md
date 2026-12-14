@@ -130,13 +130,35 @@ walk-forward 2,500 日上的 |z| 占比，两者口径不同、不可互证。
 
 ## 8. 收盘后怎么判分
 
+`data/research.db` 按 payload sha 冻结：`fetch_spy_history.py` 的 `import_bars` 见到
+不同 sha 就 `RuntimeError("payload changed: use a new research DB")`，所以**收盘后无法就地
+追加 12-14 的 bar**（实测：同一 span 重拉两次的 sha 也不同，`regularMarketTime` 变了）。
+判分要用**当日新拉 payload 建的新库**：
+
 ```bash
 cd ~/market_forecast
-# 收盘后（16:05 ET 之后）数据落库，直接判：
-python3 tools/belief_record.py score --record docs/research/belief-record-2026-12-14.json
-# 或手工给收盘：
-python3 tools/belief_record.py score --record docs/research/belief-record-2026-12-14.json --close 706.10
+python3 tools/fetch_spy_history.py --db data/research_20261214.db
+python3 tools/belief_record.py score \
+    --db data/research_20261214.db \
+    --record docs/research/belief-record-2026-12-14.json
 ```
+
+或直接手工给收盘（`score` 会把取值来源标注为 `--close`）：
+
+```bash
+python3 tools/belief_record.py score \
+    --record docs/research/belief-record-2026-12-14.json --close 706.10
+```
+
+**本次已配自动跑**：`~/Library/LaunchAgents/com.marketforecast.beliefscore.plist`，
+2026-12-15 06:00 Asia/Shanghai（= 12-14 17:00 ET）触发，最多 6 次重试、间隔 10 分钟，
+结果写 `data/belief_score_2026-12-14.log`；P4–P6 需人工回填（见 §9 第 3 条）。
+
+⚠️ plist 内**硬编码 `/opt/homebrew/bin/python3.11`**，不用裸 `python3`：launchd 的默认
+PATH 是 `/usr/bin:/bin:/usr/sbin:/sbin`，裸 `python3` 会解析到系统 3.9.6，而
+`fetch_spy_history.py` 用了 `from datetime import UTC`（需 ≥3.11）→ 每次重试都 ImportError。
+已按 launchd 环境实测：`env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=$HOME /bin/sh -c '<plist 命令>'`
+能完成取数并走到判分（收盘前正确报「目标日收盘不在库内」）。
 
 判分口径：`Y = C_target/C_base − 1`，`z = Y/σ̂`，带内 = |z| ≤ 1 / ≤ 2。
 
