@@ -127,8 +127,9 @@ python3 tools/verify_vol_research.py --run-id rXXXX_dir   --track DIRECTION
 
 CI（`.github/workflows/research-gate.yml`）在每次 push 上复现同一链条：从已提交
 payload 重建研究库 → 双轨运行 → 两条复算门 → 工件与已提交版本逐字段比对
-（float 相对容差 1e-9）→ 两条负控（删空日历取证行须触发 M4 门；篡改 verdict 行
-须被复算门拒），由 `tools/ci_research_gate.py` 执行。
+（字符串/verdict 精确，float 相对容差 1e-6——跨平台浮点非位级可复现，
+实测 CI 偏差 ~5e-8；同平台重建逐字节一致）→ 两条负控（删空日历取证行须触发
+M4 门；篡改 verdict 行须被复算门拒），由 `tools/ci_research_gate.py` 执行。
 
 ## 6. 复现注意
 

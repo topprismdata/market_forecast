@@ -6,8 +6,11 @@
    （确定性：同一 payload/文档 → 同一 bars_raw/日历层，已实测逐行一致）
 2. 用生产 run_id `r20261214c` 双轨重跑（正控门与冻结预注册门在运行器内）
 3. 两条独立复算门（SCALE / DIRECTION）必须 OK（exit 0）
-4. 新工件与已提交工件逐字段比对：字符串/整数精确、float 相对容差 1e-9
-   （跨平台 BLAS 允许 ulp 级差异，但任何语义回归都会超出容差）
+4. 新工件与已提交工件逐字段比对：字符串/整数/verdict 精确、float 相对容差 1e-6。
+   跨平台浮点非位级可复现（Nelder–Mead 路径 / libm / BLAS 差异；CI 实测
+   per_window 相对偏差 ~5e-8，同平台重建则逐字节一致），1e-6 容差下任何语义
+   回归（门禁窗口改动→均值漂移 ≥1e-3、bootstrap 种子改动→CI 漂移 ≥1e-3、
+   verdict 翻转→字符串精确不等）仍会被抓
 5. 负控 A：删空 `session_calendar_sourced` → 运行器 M4 日历门必须 SystemExit
 6. 负控 B：篡改 verdict 行（先撤触发器再改 primary_diff）→ 复算门必须 MISMATCH/exit 1
 
@@ -28,7 +31,7 @@ RUN_ID = "r20261214c"
 PAYLOAD = ROOT / "data" / "SPY_15y_20261213.json"
 ARTIFACT_NAMES = [f"volatility-walkforward-run-{RUN_ID}_{t}.json"
                   for t in ("scale", "dir")]
-FLOAT_REL_TOL = 1e-9
+FLOAT_REL_TOL = 1e-6  # 跨平台浮点复现容差；实测 CI 偏差 ~5e-8（见 docstring 步骤 4）
 
 
 def _run(args, ok_codes=(0,)):
