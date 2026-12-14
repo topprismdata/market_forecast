@@ -152,7 +152,8 @@ python3 tools/belief_record.py score \
 
 **本次已配自动跑**：`~/Library/LaunchAgents/com.marketforecast.beliefscore.plist`，
 2026-12-15 06:00 Asia/Shanghai（= 12-14 17:00 ET）触发，最多 6 次重试、间隔 10 分钟，
-结果写 `data/belief_score_2026-12-14.log`；P4–P6 需人工回填（见 §9 第 3 条）。
+结果写 `data/belief_score_2026-12-14.log`：前半是 P1–P3 机械判，后半是
+`tools/score_manual_predicates.py` 对 P4–P6 的取数与判定（P6 仍留给人工，见 §9 第 3 条）。
 
 ⚠️ plist 内**硬编码 `/opt/homebrew/bin/python3.11`**，不用裸 `python3`：launchd 的默认
 PATH 是 `/usr/bin:/bin:/usr/sbin:/sbin`，裸 `python3` 会解析到系统 3.9.6，而
@@ -176,6 +177,11 @@ QLIKE 单日值仅作记录，不构成任何判决——判决只在 walk-forwa
 
 1. `0.496` 已更正，但**对外那条消息本身没有撤回**——本文件是更正记录，不是撤回通知。
 2. 重拟合窗敏感性未进入预注册文本（只在 §3.2 登记）。若要固定，需新开 prereg 修订，不能事后改冻结值。
-3. 板块/个股层无库内数据 → `score` 只能把 P4–P6 打 `MANUAL`；判分须人工对照外部线源
-   （11 个 GICS 板块 ETF、NVDA、ORCL）后回填，本工具不出这三条的判定。
-4. 本文件与冻结件均未被 CI 门覆盖（CI 只跑 `tests/research` 与复算门）；`belief_record.py` 的 8 条测试已进 `tests/research`，会随 CI 跑。
+3. 板块/个股层无库内数据 → `belief_record.py score` 只把 P4–P6 打 `MANUAL`。取数与判定由
+   `tools/score_manual_predicates.py` 完成（只读，不改记录）：P4 拉 11 个 GICS 板块 ETF 当日收益
+   排序、P5 按规则里的冻结阈值判 NVDA，二者给 PASS/FAIL；**P6 的「财报后首个交易日」与财报内容
+   含义仍须人工判断**，脚本只报 ORCL 当日涨跌幅。判据文本一律从记录的 `predicates` 读取，
+   不在脚本里写死，避免收盘后改规则。
+4. 本文件与冻结件均未被 CI 门覆盖（CI 只跑 `tests/research` 与复算门）；`belief_record.py` 的 8 条
+   与 `score_manual_predicates.py` 的 3 条（规则文本解析 / 排序与阈值 / 缺目标日必须拒绝而非编造）
+   已进 `tests/research`，会随 CI 跑（当前 103 passed）。
