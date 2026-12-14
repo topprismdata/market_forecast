@@ -16,7 +16,9 @@ import json
 import math
 import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -57,14 +59,37 @@ def _bands(sigma: float, close: float) -> dict:
             "band2": [round(close * (1 - 2 * sigma), 2), round(close * (1 + 2 * sigma), 2)]}
 
 
+# 收盘前冻结的可证伪位点（含大盘可机械判的带内外，与需外部数据的板块/个股位）。
+# check="manual" 的条目本仓无数据，只能人工对线源核对 —— 规则必须在收盘前写死，
+# 否则事后极易 hindsight。规则本身即判据，不得收盘后改。
+PREDICATES = [
+    {"id": "P1", "layer": "macro", "claim": "SPY 12-14 收盘落入 M3 1σ 带",
+     "check": "band1", "arm": "M3"},
+    {"id": "P2", "layer": "macro", "claim": "SPY 12-14 未跌破 M3 2σ 下沿（『破位看 683』未触发）",
+     "check": "band2_lower", "arm": "M3"},
+    {"id": "P3", "layer": "macro", "claim": "SPY 12-14 未涨破 M3 2σ 上沿",
+     "check": "band2_upper", "arm": "M3"},
+    {"id": "P4", "layer": "sector", "claim": "XLC（通信）仍是 11 板块中最强（RS 领先）",
+     "check": "manual", "rule": "收盘后取 11 个 GICS 板块 ETF 当日收益，XLC 排第 1 → PASS"},
+    {"id": "P5", "layer": "stock", "claim": "NVDA 守住 125（『风险源』判断的条件未触发）",
+     "check": "manual", "rule": "NVDA 12-14 收盘 >= 125.00 → PASS"},
+    {"id": "P6", "layer": "stock", "claim": "ORCL 财报反应方向（判断：看 RPO/资本开支，不看 EPS）",
+     "check": "manual", "rule": "记录 ORCL 财报后首个交易日方向与幅度；方向本身不设 PASS/FAIL，"
+                                "只记『判断是否被证伪』"},
+]
+
+
 def cmd_freeze(args) -> int:
     dates, closes = load_closes(Path(args.db))
     base_date, base_close = dates[-1], float(closes[-1])
     target = next_session(base_date)
     arms = _sigma_arms(dates, closes)
+    now = datetime.now(timezone.utc)
     rec = {
         "record_id": args.record_id,
         "status": "PRE_CLOSE_FROZEN",
+        "issued_at_utc": now.isoformat(timespec="seconds"),
+        "issued_at_et": now.astimezone(ZoneInfo("America/New_York")).isoformat(timespec="seconds"),
         "asset": "SPY",
         "base_date": base_date,
         "base_close": base_close,
@@ -74,6 +99,7 @@ def cmd_freeze(args) -> int:
         "note": "信念层波动预测；不含方向，不构成仓位建议",
         "arms": {a: {**v, **_bands(v["sigma"], base_close)} for a, v in arms.items()},
         "top_arm": "M3",
+        "predicates": PREDICATES,
     }
     Path(args.out).write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n",
                               encoding="utf-8")
@@ -92,12 +118,16 @@ def cmd_score(args) -> int:
     conn.close()
     if row is None and args.close is None:
         raise SystemExit(f"{target}: 目标日收盘不在库内；用 --close 提供，或等数据落库")
-    target_close = float(args.close) if args.close is not None else float(row[0])
+    # 溯源必须反映**实际取值来源**：给了 --close 就用 --close，哪怕库内已有该行。
+    from_lib = args.close is None
+    target_close = float(row[0]) if from_lib else float(args.close)
+    if not from_lib and row is not None:
+        print(f"warning  : 库内已有 {target} 收盘，但 --close 覆盖生效（记录以 --close 为准）")
     base_close = float(rec["base_close"])
     y = target_close / base_close - 1.0
     print(f"record   : {rec['record_id']}  status={rec['status']}")
     print(f"base     : {rec['base_date']} {base_close:.2f}")
-    print(f"target   : {target} {target_close:.2f}   ({'库内' if row else '--close'})")
+    print(f"target   : {target} {target_close:.2f}   ({'库内 bars_raw' if from_lib else '--close'})")
     print(f"realized : Y={y*100:+.4f}%")
     print(f"{'arm':<4} {'sigma':>8} {'z':>7} {'in1s':>6} {'in2s':>6} {'qlike':>9}")
     for arm in ("M0", "M1", "M2", "M3"):
@@ -107,6 +137,25 @@ def cmd_score(args) -> int:
         in2 = abs(z) <= 2.0
         q = math.log(s * s) + y * y / (s * s)
         print(f"{arm:<4} {s*100:7.4f}% {z:+7.3f} {str(in1):>6} {str(in2):>6} {q:11.6f}")
+    print("predicates（收盘前冻结，规则不得事后改）:")
+    for p in rec.get("predicates", []):
+        if p["check"] == "manual":
+            print(f"  {p['id']} [{p['layer']}] MANUAL  {p['claim']}")
+            print(f"       rule: {p['rule']}")
+            continue
+        arm = p["arm"]
+        s = rec["arms"][arm]["sigma"]
+        lo1, hi1 = rec["arms"][arm]["band1"]
+        lo2, hi2 = rec["arms"][arm]["band2"]
+        if p["check"] == "band1":
+            ok = lo1 <= target_close <= hi1
+        elif p["check"] == "band2_lower":
+            ok = target_close >= lo2
+        elif p["check"] == "band2_upper":
+            ok = target_close <= hi2
+        else:
+            raise SystemExit(f"unknown predicate check {p['check']!r}")
+        print(f"  {p['id']} [{p['layer']}] {'PASS' if ok else 'FAIL'}  {p['claim']}")
     print("note     : n=1 —— 只有带内/带外可判；QLIKE 仅记录，不构成判决")
     return 0
 

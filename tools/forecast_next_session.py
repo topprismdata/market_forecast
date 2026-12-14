@@ -13,8 +13,11 @@
 
 模型（与预注册 2026-12-13 同口径，超参数硬编码为冻结值）：
 - M0 样本标准差 60 日；M1 EWMA λ=0.94/warmup 250
-- M2/M3 GARCH(1,1)/GJR：按预注册训练窗（最后 1000 个收益）拟合，σ 取全历史
-  条件路径的一步预测（与运行器 garch_next_sigma_pct 相同）；不收敛 → 回退 M0
+- M2/M3 GARCH(1,1)/GJR：在末 1000 个收益上重拟合（= 预注册 train 窗长），σ 取
+  该训练段末端的一步预测（函数与运行器同一个 garch_next_sigma_pct）。运行器是
+  每窗冻结参数、递归跑全历史；本工具是发估时点重拟合、递归跑训练段——两者数值
+  一致（β^1000 ≈ 3e-51，路径窗差异实测 0.00 pp），但口径不同，勿混称。
+  不收敛 → 回退 M0
 输出：逐臂 σ 与 1σ/2σ 区间；决策条款口径取自最后一轮判决（top=M3）。
 """
 from __future__ import annotations
@@ -82,6 +85,13 @@ def main(argv: list[str] | None = None) -> int:
             if sessions is None or args.date not in sessions:
                 raise SystemExit(f"--date {args.date} is not an official session "
                                  f"(research.nyse_hist has no such trading day)")
+            # 必须是末 bar 的**紧邻**下一交易日：否则这里追加的是一根跨多会话的
+            # 假 bar，末收益会变成跨两日的收益（实测 --date 跳会话会造出 44% 的 σ）。
+            nxt = next_session(dates[-1])
+            if args.date != nxt:
+                raise SystemExit(f"--date {args.date} is not the session immediately "
+                                 f"after lib last bar {dates[-1]} (expected {nxt}); "
+                                 f"appending it would fabricate a multi-session return")
             closes.append(args.close)        # 新交易日：追加，收益由前收算出
             dates.append(args.date)
     elif args.date is not None and args.date != dates[-1]:

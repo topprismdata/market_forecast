@@ -93,6 +93,53 @@ def test_score_qlike_matches_spec_formula(tmp_path, capsys):
         == pytest.approx(math.log(s0 * s0) + y * y / (s0 * s0), abs=5e-7)
 
 
+def test_freeze_records_issued_at_and_predicates(tmp_path):
+    _seeded_db(tmp_path).close()
+    rec = _freeze(tmp_path)
+    assert rec["issued_at_utc"].endswith("+00:00")
+    assert rec["issued_at_et"]
+    ids = [p["id"] for p in rec["predicates"]]
+    assert ids == ["P1", "P2", "P3", "P4", "P5", "P6"]
+    # 机械可判的三条必须绑到具体臂与带；其余必须自带规则（不得留空）
+    for p in rec["predicates"]:
+        if p["check"] == "manual":
+            assert p["rule"]
+        else:
+            assert p["arm"] in rec["arms"]
+
+
+def test_score_reports_predicate_pass_fail(tmp_path, capsys):
+    _seeded_db(tmp_path).close()
+    rec = _freeze(tmp_path)
+    base, s3 = rec["base_close"], rec["arms"]["M3"]["sigma"]
+    # 收盘落在 1σ 内但越过 2σ 上沿之外的构造：用 1.5σ → P1 FAIL、P3 PASS
+    _score(tmp_path, base * (1 + 1.5 * s3))
+    out = capsys.readouterr().out
+    got = {l.strip().split()[0]: l.strip().split()[2] for l in out.splitlines()
+           if l.strip().startswith(("P1 ", "P2 ", "P3 "))}
+    assert got == {"P1": "FAIL", "P2": "PASS", "P3": "PASS"}
+
+
+def test_score_flags_close_override_when_row_exists(tmp_path, capsys):
+    """库内已有目标日行时给 --close：必须标 --close 而不是「库内」。"""
+    conn = _seeded_db(tmp_path)
+    conn.close()
+    db = tmp_path / "research.db"
+    rec = _freeze(tmp_path)
+    import sqlite3
+    c = sqlite3.connect(db)
+    c.execute("INSERT INTO bars_raw VALUES (?,?,?,?,?,?,?,?,?,?)",
+              ("SPY", rec["target_date"], 1.0, 2.0, 0.5, 777.0, 1.0e9, "0" * 64,
+               "2026-12-13T00:00:00Z", f"{rec['target_date']}T16:05:00-05:00"))
+    c.commit(); c.close()
+    (tmp_path / "rec.json").write_text(json.dumps(rec), encoding="utf-8")
+    br.main(["score", "--db", str(db), "--record", str(tmp_path / "rec.json"),
+             "--close", "700.0"])
+    out = capsys.readouterr().out
+    assert "--close" in out and "库内 bars_raw" not in out
+    assert "warning" in out
+
+
 def test_score_without_target_close_raises(tmp_path):
     _seeded_db(tmp_path).close()
     rec = _freeze(tmp_path)

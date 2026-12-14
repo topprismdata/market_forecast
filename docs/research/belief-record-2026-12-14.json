@@ -1,6 +1,8 @@
 {
   "record_id": "belief-2026-12-14",
   "status": "PRE_CLOSE_FROZEN",
+  "issued_at_utc": "2026-12-14T03:41:20+00:00",
+  "issued_at_et": "2026-12-13T22:41:20-05:00",
   "asset": "SPY",
   "base_date": "2026-12-11",
   "base_close": 705.2899780273438,
@@ -69,5 +71,49 @@
       ]
     }
   },
-  "top_arm": "M3"
+  "top_arm": "M3",
+  "predicates": [
+    {
+      "id": "P1",
+      "layer": "macro",
+      "claim": "SPY 12-14 收盘落入 M3 1σ 带",
+      "check": "band1",
+      "arm": "M3"
+    },
+    {
+      "id": "P2",
+      "layer": "macro",
+      "claim": "SPY 12-14 未跌破 M3 2σ 下沿（『破位看 683』未触发）",
+      "check": "band2_lower",
+      "arm": "M3"
+    },
+    {
+      "id": "P3",
+      "layer": "macro",
+      "claim": "SPY 12-14 未涨破 M3 2σ 上沿",
+      "check": "band2_upper",
+      "arm": "M3"
+    },
+    {
+      "id": "P4",
+      "layer": "sector",
+      "claim": "XLC（通信）仍是 11 板块中最强（RS 领先）",
+      "check": "manual",
+      "rule": "收盘后取 11 个 GICS 板块 ETF 当日收益，XLC 排第 1 → PASS"
+    },
+    {
+      "id": "P5",
+      "layer": "stock",
+      "claim": "NVDA 守住 125（『风险源』判断的条件未触发）",
+      "check": "manual",
+      "rule": "NVDA 12-14 收盘 >= 125.00 → PASS"
+    },
+    {
+      "id": "P6",
+      "layer": "stock",
+      "claim": "ORCL 财报反应方向（判断：看 RPO/资本开支，不看 EPS）",
+      "check": "manual",
+      "rule": "记录 ORCL 财报后首个交易日方向与幅度；方向本身不设 PASS/FAIL，只记『判断是否被证伪』"
+    }
+  ]
 }

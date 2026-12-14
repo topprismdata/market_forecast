@@ -60,6 +60,20 @@ def test_new_session_appends_and_advances(tmp_path, capsys):
     assert f"next  : {next_session(new_day)}" in out
 
 
+def test_date_skipping_a_session_is_rejected(tmp_path):
+    """库末 12-11 时给 --date 12-15 会造出一根跨两日的假 bar（实测 σ 被推到 44%）。
+    必须拒绝：只接受末 bar 的紧邻下一交易日。"""
+    conn = _seeded_db(tmp_path)
+    conn.close()
+    db = str(tmp_path / "research.db")
+    dates, _ = _dates(db)
+    skipped = next_session(next_session(dates[-1]))
+    assert skipped != next_session(dates[-1])
+    with pytest.raises(SystemExit) as e:
+        fns.main(["--db", db, "--close", "999.0", "--date", skipped])
+    assert "not the session immediately after" in str(e.value)
+
+
 def test_non_session_or_earlier_date_rejected(tmp_path):
     conn = _seeded_db(tmp_path)
     conn.close()
