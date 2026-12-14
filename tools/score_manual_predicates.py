@@ -16,8 +16,11 @@ import re
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
+ET = ZoneInfo("America/New_York")
+CLOSE_CUTOFF = (16, 5)   # 收盘后 5 分钟，与 bars_raw 的 available_at 同口径
 YAHOO = ("https://query1.finance.yahoo.com/v8/finance/chart/{t}"
          "?range=10d&interval=1d")
 
@@ -65,6 +68,18 @@ def closes(ticker: str) -> dict[str, float]:
     return out
 
 
+def _session_closed(target_date: str, now: datetime | None = None) -> bool:
+    """目标会话是否已收盘（>= 16:05 ET）。
+
+    Yahoo 的日线在盘中会返回**当日未完成 bar**；若不拦，盘中跑就会拿非最终价
+    去判 P4/P5，正是 §9.0 记的「盘中 bar 当收盘」陷阱。
+    """
+    hh, mm = CLOSE_CUTOFF
+    cutoff = datetime.fromisoformat(target_date).replace(
+        hour=hh, minute=mm, tzinfo=ET)
+    return (now if now is not None else datetime.now(ET)) >= cutoff
+
+
 def _ticker_in(rule: str) -> str | None:
     """从冻结规则文本里取标的代码（跳过噪声词）。"""
     for tok in re.findall(r"\b[A-Z]{2,5}\b", rule):
@@ -81,6 +96,11 @@ def main(argv: list[str] | None = None) -> int:
 
     rec = json.loads(Path(args.record).read_text(encoding="utf-8"))
     base, target = rec["base_date"], rec["target_date"]
+    if not _session_closed(target):
+        hh, mm = CLOSE_CUTOFF
+        raise SystemExit(
+            f"{target} 尚未收盘（判分需 >= {target} {hh:02d}:{mm:02d} ET）；"
+            "盘中价不是收盘价，拒绝判分")
     preds = [p for p in rec.get("predicates", []) if p["check"] == "manual"]
     if args.only:
         want = {s.strip() for s in args.only.split(",")}

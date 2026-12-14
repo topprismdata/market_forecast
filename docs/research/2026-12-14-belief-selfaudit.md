@@ -181,7 +181,10 @@ QLIKE 单日值仅作记录，不构成任何判决——判决只在 walk-forwa
    `tools/score_manual_predicates.py` 完成（只读，不改记录）：P4 拉 11 个 GICS 板块 ETF 当日收益
    排序、P5 按规则里的冻结阈值判 NVDA，二者给 PASS/FAIL；**P6 的「财报后首个交易日」与财报内容
    含义仍须人工判断**，脚本只报 ORCL 当日涨跌幅。判据文本一律从记录的 `predicates` 读取，
-   不在脚本里写死，避免收盘后改规则。
+   不在脚本里写死，避免收盘后改规则。脚本还在 `now < 目标日 16:05 ET` 时**直接拒绝**：
+   Yahoo 的日线在盘中会返回**当日未完成 bar**，不拦就会拿盘中价去判 P4/P5，
+   正是 §9.0 那条「盘中 bar 当收盘」的坑。
 4. 本文件与冻结件均未被 CI 门覆盖（CI 只跑 `tests/research` 与复算门）；`belief_record.py` 的 8 条
-   与 `score_manual_predicates.py` 的 3 条（规则文本解析 / 排序与阈值 / 缺目标日必须拒绝而非编造）
-   已进 `tests/research`，会随 CI 跑（当前 103 passed）。
+   与 `score_manual_predicates.py` 的 5 条（规则文本解析 / 排序与阈值 / 缺目标日必须拒绝而非编造 /
+   16:05 ET 收盘边界 / 未收盘时在联网前拒绝）
+   已进 `tests/research`，会随 CI 跑（当前 105 passed）。

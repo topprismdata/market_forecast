@@ -56,6 +56,26 @@ def test_ranks_sectors_and_applies_frozen_threshold(monkeypatch, capsys, tmp_pat
     assert "需人工" in out
 
 
+def test_session_closed_boundary_is_1605_et():
+    from datetime import datetime
+    # 盘中 15:00 ET：目标日未完成，必须判为「未收盘」
+    assert smp._session_closed("2026-12-14",
+                               now=datetime(2026, 12, 14, 15, 0, tzinfo=smp.ET)) is False
+    # 收盘后 5 分钟整：放行
+    assert smp._session_closed("2026-12-14",
+                               now=datetime(2026, 12, 14, 16, 5, tzinfo=smp.ET)) is True
+
+
+def test_main_refuses_when_target_session_not_closed(tmp_path):
+    # 目标日在未来 → 会话必然未收盘 → main 必须在联网前就拒绝
+    rec = json.loads(_record(tmp_path).read_text(encoding="utf-8"))
+    rec["target_date"] = "2099-01-02"
+    p = tmp_path / "rec_future.json"
+    p.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        smp.main(["--record", str(p)])
+
+
 def test_missing_target_close_is_refused_not_fabricated(monkeypatch, capsys, tmp_path):
     # 目标日尚未收盘：必须报错退出，不能拿旧数据顶替
     fake = {t: {"2026-12-10": 100.0} for t in list(smp.SECTOR_ETFS) + ["NVDA", "ORCL"]}
